@@ -147,6 +147,12 @@ export interface PushPrefs {
   weeklyInsight: boolean;
 }
 
+/** Saved per-type notification toggles. */
+export async function getPushPrefs(): Promise<PushPrefs> {
+  const response = await api.get<PushPrefs>(ENDPOINTS.PUSH.PREFS);
+  return response.data;
+}
+
 /** Update per-type notification toggles. */
 export async function updatePushPrefs(prefs: PushPrefs): Promise<void> {
   await api.put(ENDPOINTS.PUSH.PREFS, prefs);

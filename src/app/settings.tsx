@@ -1,26 +1,23 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  TextInput,
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-  Modal,
-  Switch,
-} from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { ChevronLeft, LogOut } from 'lucide-react-native';
 import { getProfile, updateProfile, logout } from '@/services/user';
 import { requestAccountDeletion, deleteAccount } from '@/services/auth';
 import { useAuth } from '@/store/auth-context';
-import { updatePushPrefs, PushPrefs } from '@/services/push';
+import { getPushPrefs, updatePushPrefs, PushPrefs } from '@/services/push';
 import { UserResponse } from '@/types/user';
+import { AppText, CodeInput, GlassButton, GlassInput, GlassPanel, GlassSwitch, IconButton, Screen, Sheet, scrollKeyboard } from '@/components/glass';
+import { Rise } from '@/components/motion';
+import { colors, icon, radii, space, touch } from '@/theme/tokens';
+import { friendlyError, logApiError } from '@/services/errors';
+
+const PREF_ROWS: { key: keyof PushPrefs; label: string }[] = [
+  { key: 'taskDue', label: 'Task reminders' },
+  { key: 'streakAtRisk', label: 'Streak at risk' },
+  { key: 'weeklyInsight', label: 'Weekly insight' },
+];
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -62,6 +59,10 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     loadProfile();
+    // Show the saved notification choices; on failure keep the all-on defaults (server treats unset as on).
+    getPushPrefs()
+      .then(setPushPrefs)
+      .catch((error) => logApiError('settings:push-prefs', error));
   }, []);
 
   const loadProfile = async () => {
@@ -104,11 +105,7 @@ export default function SettingsScreen() {
       setNewPassword('');
       Alert.alert('Saved', 'Your profile has been updated.');
     } catch (error: any) {
-      const msg =
-        error?.response?.data?.message ||
-        error?.response?.data?.error ||
-        'Could not update your profile.';
-      Alert.alert('Update failed', msg);
+      Alert.alert('Could not save', friendlyError('settings', error, 'Could not update your profile.'));
     } finally {
       setIsSaving(false);
     }
@@ -147,11 +144,7 @@ export default function SettingsScreen() {
               await requestAccountDeletion();
               setDeleteModalOpen(true);
             } catch (error: any) {
-              const msg =
-                error?.response?.data?.message ||
-                error?.response?.data?.error ||
-                'Could not start account deletion. Try again later.';
-              Alert.alert('Failed', msg);
+              Alert.alert('Could not start deletion', friendlyError('settings', error, 'Could not start account deletion. Try again later.'));
             } finally {
               setDeleteSending(false);
             }
@@ -179,443 +172,226 @@ export default function SettingsScreen() {
         { text: 'OK', onPress: async () => { await signOut(); } },
       ]);
     } catch (error: any) {
-      const msg =
-        error?.response?.data?.message ||
-        error?.response?.data?.error ||
-        'Could not delete your account.';
-      Alert.alert('Failed', msg);
+      Alert.alert('Could not delete account', friendlyError('settings', error, 'Could not delete your account.'));
     } finally {
       setDeleteConfirming(false);
     }
   };
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="chevron-back" size={24} color="#f8fafc" />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Settings</Text>
-          <View style={{ width: 40 }} />
-        </View>
 
-        {isLoading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#3b82f6" />
-          </View>
-        ) : (
-          <ScrollView
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
+  return (
+    <Screen opaque>
+      <View style={[styles.header, { paddingTop: insets.top + space.sm }]}>
+        <IconButton icon={ChevronLeft} accessibilityLabel="Back" onPress={() => router.back()} />
+        <AppText variant="heading" center style={styles.headerTitle}>
+          Settings
+        </AppText>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      {isLoading ? (
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color={colors.accent} />
+        </View>
+      ) : (
+        <KeyboardAvoidingView style={styles.flex} behavior={scrollKeyboard.avoidBehavior} enabled={scrollKeyboard.avoidEnabled}>
+        <ScrollView
+          {...scrollKeyboard.scrollProps}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.huge }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Rise>
             {/* Account */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Account</Text>
-              <View style={styles.card}>
-                <View style={styles.profileRow}>
-                  <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>
-                      {profile?.firstName?.charAt(0).toUpperCase() || '?'}
-                    </Text>
-                  </View>
-                  <View style={styles.profileInfo}>
-                    <Text style={styles.profileName}>{profile?.firstName || 'User'}</Text>
-                    <Text style={styles.profileEmail}>{profile?.email || ''}</Text>
-                  </View>
-                </View>
+            <GlassPanel style={styles.profile}>
+              <View style={styles.avatar}>
+                <AppText variant="title">{profile?.firstName?.charAt(0).toUpperCase() || '?'}</AppText>
               </View>
-            </View>
+              <View style={styles.flex}>
+                <AppText variant="rowMedium" numberOfLines={1}>
+                  {profile?.firstName || 'You'}
+                </AppText>
+                <AppText variant="caption" tone="secondary" numberOfLines={1}>
+                  {profile?.email || ''}
+                </AppText>
+              </View>
+            </GlassPanel>
 
             {/* Notifications */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Notifications</Text>
-              <View style={styles.card}>
-                <View style={styles.prefRow}>
-                  <Text style={styles.prefLabel}>Task reminders</Text>
-                  <Switch
-                    value={pushPrefs.taskDue}
-                    onValueChange={() => togglePref('taskDue')}
-                    trackColor={{ true: '#3b82f6', false: '#334155' }}
-                  />
-                </View>
-                <View style={styles.prefDivider} />
-                <View style={styles.prefRow}>
-                  <Text style={styles.prefLabel}>Streak at risk</Text>
-                  <Switch
-                    value={pushPrefs.streakAtRisk}
-                    onValueChange={() => togglePref('streakAtRisk')}
-                    trackColor={{ true: '#3b82f6', false: '#334155' }}
-                  />
-                </View>
-                <View style={styles.prefDivider} />
-                <View style={styles.prefRow}>
-                  <Text style={styles.prefLabel}>Weekly insight</Text>
-                  <Switch
-                    value={pushPrefs.weeklyInsight}
-                    onValueChange={() => togglePref('weeklyInsight')}
-                    trackColor={{ true: '#3b82f6', false: '#334155' }}
-                  />
-                </View>
-              </View>
+              <AppText variant="heading">Notifications</AppText>
+              <GlassPanel padded={false}>
+                {PREF_ROWS.map((row, i) => (
+                  <View key={row.key} style={[styles.prefRow, i > 0 && styles.divider]}>
+                    <AppText variant="row" style={styles.prefLabel} numberOfLines={1}>
+                      {row.label}
+                    </AppText>
+                    <GlassSwitch
+                      value={pushPrefs[row.key]}
+                      onValueChange={() => togglePref(row.key)}
+                      accessibilityLabel={row.label}
+                    />
+                  </View>
+                ))}
+              </GlassPanel>
             </View>
 
-            {/* Edit profile */}
+            {/* Profile */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Edit Profile</Text>
-              <View style={styles.card}>
-                <Text style={styles.fieldLabel}>First name</Text>
-                <TextInput
-                  style={styles.input}
-                  value={firstName}
-                  onChangeText={setFirstName}
-                  placeholder="First name"
-                  placeholderTextColor="#64748b"
-                />
-                <Text style={styles.fieldLabel}>Last name</Text>
-                <TextInput
-                  style={styles.input}
-                  value={lastName}
-                  onChangeText={setLastName}
-                  placeholder="Last name"
-                  placeholderTextColor="#64748b"
-                />
-              </View>
+              <AppText variant="heading">Your name</AppText>
+              <GlassInput label="First name" value={firstName} onChangeText={setFirstName} placeholder="First name" autoComplete="given-name" />
+              <GlassInput label="Last name" value={lastName} onChangeText={setLastName} placeholder="Last name" autoComplete="family-name" />
             </View>
 
-            {/* Change password */}
+            {/* Password */}
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Change Password</Text>
-              <View style={styles.card}>
-                <Text style={styles.fieldLabel}>Current password</Text>
-                <TextInput
-                  style={styles.input}
-                  value={currentPassword}
-                  onChangeText={setCurrentPassword}
-                  placeholder="Current password"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                />
-                <Text style={styles.fieldLabel}>New password</Text>
-                <TextInput
-                  style={styles.input}
-                  value={newPassword}
-                  onChangeText={setNewPassword}
-                  placeholder="New password (min 8 chars)"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                />
-                <Text style={styles.helperText}>Leave blank to keep your current password.</Text>
-              </View>
+              <AppText variant="heading">Change password</AppText>
+              <GlassInput
+                label="Current password"
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
+                placeholder="Current password"
+                secure
+                autoComplete="current-password"
+              />
+              <GlassInput
+                label="New password"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                placeholder="At least 8 characters"
+                secure
+                autoComplete="new-password"
+              />
+              <AppText variant="caption" tone="muted">
+                Leave these blank to keep your current password.
+              </AppText>
             </View>
 
-            {/* Save */}
-            <TouchableOpacity
-              style={[styles.saveButton, isSaving && styles.saveButtonDisabled]}
-              onPress={handleSave}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Text style={styles.saveButtonText}>Save changes</Text>
-              )}
-            </TouchableOpacity>
+            <GlassButton label="Save changes" onPress={handleSave} loading={isSaving} disabled={isSaving} style={styles.save} />
 
-            {/* Sign out */}
-            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-              <Ionicons name="log-out-outline" size={20} color="#ef4444" />
-              <Text style={styles.logoutText}>Sign Out</Text>
-            </TouchableOpacity>
+            <GlassButton
+              label="Sign out"
+              variant="glass"
+              icon={<LogOut size={icon.small} color={colors.text} strokeWidth={icon.stroke} />}
+              onPress={handleLogout}
+              style={styles.signOut}
+            />
 
             {/* Delete account — understated, below sign out */}
-            <TouchableOpacity
-              style={styles.deleteLink}
+            <GlassButton
+              label="Delete account"
+              variant="text"
+              compact
               onPress={startAccountDeletion}
+              loading={deleteSending}
               disabled={deleteSending}
-            >
-              {deleteSending ? (
-                <ActivityIndicator size="small" color="#64748b" />
-              ) : (
-                <Text style={styles.deleteLinkText}>Delete account</Text>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
-        )}
+              style={styles.deleteLink}
+            />
+          </Rise>
+        </ScrollView>
+        </KeyboardAvoidingView>
+      )}
 
-        {/* Delete-account confirmation (OTP + password) */}
-        <Modal
-          visible={deleteModalOpen}
-          animationType="slide"
-          transparent
-          onRequestClose={() => setDeleteModalOpen(false)}
-        >
-          <KeyboardAvoidingView
-            style={styles.modalRoot}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <View style={[styles.modalSheet, { paddingBottom: insets.bottom + 16 }]}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Confirm deletion</Text>
-                <TouchableOpacity
-                  onPress={() => setDeleteModalOpen(false)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <Ionicons name="close" size={24} color="#94a3b8" />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.modalBody}>
-                {profile?.ssoUser
-                  ? 'Enter the 6-digit code we emailed you. This permanently deletes your account and all data.'
-                  : 'Enter the 6-digit code we emailed you and your password. This permanently deletes your account and all data.'}
-              </Text>
-              <TextInput
-                style={styles.input}
-                value={deleteCode}
-                onChangeText={setDeleteCode}
-                placeholder="6-digit code"
-                placeholderTextColor="#64748b"
-                keyboardType="number-pad"
-                maxLength={6}
-              />
-              {!profile?.ssoUser && (
-                <TextInput
-                  style={[styles.input, { marginTop: 10 }]}
-                  value={deletePassword}
-                  onChangeText={setDeletePassword}
-                  placeholder="Your password"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                />
-              )}
-              <TouchableOpacity
-                style={[styles.deleteConfirmButton, deleteConfirming && styles.saveButtonDisabled]}
-                onPress={confirmAccountDeletion}
-                disabled={deleteConfirming}
-              >
-                {deleteConfirming ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.deleteConfirmText}>Delete my account</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-      </View>
-    </KeyboardAvoidingView>
+      {/* Delete-account confirmation (OTP + password) */}
+      <Sheet
+        visible={deleteModalOpen}
+        title="Confirm deletion"
+        onClose={() => setDeleteModalOpen(false)}
+        avoidKeyboard
+        scroll={false}
+      >
+        <AppText tone="secondary">
+          {profile?.ssoUser
+            ? 'Enter the 6-digit code we emailed you. This deletes your account and all your data for good.'
+            : 'Enter the 6-digit code we emailed you and your password. This deletes your account and all your data for good.'}
+        </AppText>
+        <CodeInput value={deleteCode} onChangeText={setDeleteCode} length={6} autoFocus />
+        {!profile?.ssoUser && (
+          <GlassInput
+            value={deletePassword}
+            onChangeText={setDeletePassword}
+            placeholder="Your password"
+            secure
+            autoComplete="current-password"
+          />
+        )}
+        <GlassButton
+          label="Delete my account"
+          variant="danger"
+          onPress={confirmAccountDeletion}
+          loading={deleteConfirming}
+          disabled={deleteConfirming}
+        />
+      </Sheet>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
+  flex: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: space.lg,
+    paddingBottom: space.sm,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#f8fafc',
-  },
-  loadingContainer: {
     flex: 1,
-    justifyContent: 'center',
+  },
+  headerSpacer: {
+    width: touch.min,
+  },
+  loading: {
+    flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
-    padding: 20,
-    paddingBottom: 60,
+    paddingHorizontal: space.gutter,
+    paddingTop: space.lg,
+  },
+  profile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+  },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.round,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.glassSelected,
   },
   section: {
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#64748b',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 10,
-  },
-  card: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    padding: 16,
+    marginTop: space.xxl,
+    gap: space.md,
   },
   prefRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
+    gap: space.md,
+    minHeight: 56,
+    paddingHorizontal: space.xl,
   },
+  // Tight line box + no Android font padding so the label's centre lines up with the switch's.
   prefLabel: {
-    fontSize: 15,
-    color: '#e2e8f0',
-  },
-  prefDivider: {
-    height: 1,
-    backgroundColor: '#334155',
-    marginVertical: 6,
-  },
-  profileRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#3b82f6',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  profileInfo: {
     flex: 1,
+    lineHeight: 20,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
   },
-  profileName: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: '#f8fafc',
+  divider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
   },
-  profileEmail: {
-    fontSize: 14,
-    color: '#94a3b8',
-    marginTop: 2,
+  save: {
+    marginTop: space.xxl,
   },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#94a3b8',
-    marginBottom: 6,
-    marginTop: 8,
-  },
-  input: {
-    backgroundColor: '#0f172a',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#334155',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: '#f8fafc',
-  },
-  helperText: {
-    fontSize: 12,
-    color: '#64748b',
-    marginTop: 10,
-  },
-  saveButton: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  saveButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingVertical: 16,
-    gap: 8,
-    borderWidth: 1,
-    borderColor: '#7f1d1d',
-  },
-  logoutText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ef4444',
+  signOut: {
+    marginTop: space.md,
   },
   deleteLink: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 20,
-    marginTop: 28,
-  },
-  deleteLinkText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#64748b',
-    textDecorationLine: 'underline',
-  },
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-  },
-  modalSheet: {
-    backgroundColor: '#0f172a',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderColor: '#334155',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#f8fafc',
-  },
-  modalBody: {
-    fontSize: 14,
-    color: '#94a3b8',
-    marginBottom: 16,
-    lineHeight: 20,
-  },
-  deleteConfirmButton: {
-    backgroundColor: '#dc2626',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  deleteConfirmText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#ffffff',
+    alignSelf: 'center',
+    marginTop: space.lg,
   },
 });

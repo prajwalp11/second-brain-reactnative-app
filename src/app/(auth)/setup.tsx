@@ -1,36 +1,37 @@
-import { useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  TextInput,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  ActivityIndicator,
-} from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CircleCheck } from 'lucide-react-native';
 import { createDomain } from '@/services/domains';
 import { DOMAIN_TYPES, SKILL_LEVELS, WEEKDAYS } from '@/constants/domains';
 import { DomainType, SkillLevel } from '@/types/domain';
+import { AppText, GlassButton, GlassChip, GlassInput, GlassPanel, Screen, StepProgress, scrollKeyboard } from '@/components/glass';
+import { DomainIcon } from '@/components/icons';
+import { ProgressRing, Rise } from '@/components/motion';
+import { colors, icon, space } from '@/theme/tokens';
+import { friendlyError } from '@/services/errors';
 
 // Placeholder text for the optional specify input per domain
 const SPECIFY_PLACEHOLDER: Partial<Record<DomainType, string>> = {
-  LANGUAGE: 'e.g. Spanish, Japanese...',
-  GUITAR: 'e.g. Acoustic, Electric...',
-  READING: 'e.g. Fiction, Technical...',
-  SWIMMING: 'e.g. Freestyle, Backstroke...',
-  CUSTOM: 'e.g. Photography, Cooking...',
-  GYM: 'e.g. Powerlifting, Calisthenics...',
-  RUNNING: 'e.g. Marathon, Trail...',
-  CHESS: 'e.g. Blitz, Classical...',
-  NUTRITION: 'e.g. Keto, Meal prep...',
-  SLEEP: 'e.g. Insomnia recovery, Optimization...',
-  MEDITATION: 'e.g. Mindfulness, Breathwork...',
+  LANGUAGE: 'e.g. Spanish, Japanese',
+  GUITAR: 'e.g. Acoustic, Electric',
+  READING: 'e.g. Fiction, Technical',
+  SWIMMING: 'e.g. Freestyle, Backstroke',
+  CUSTOM: 'e.g. Photography, Cooking',
+  GYM: 'e.g. Powerlifting, Calisthenics',
+  RUNNING: 'e.g. Marathon, Trail',
+  CHESS: 'e.g. Blitz, Classical',
+  NUTRITION: 'e.g. Keto, Meal prep',
+  SLEEP: 'e.g. Insomnia recovery',
+  MEDITATION: 'e.g. Mindfulness, Breathwork',
 };
+
+const labelFor = (type: DomainType) => DOMAIN_TYPES.find((dt) => dt.type === type)?.label || type;
 
 export default function SetupScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [selectedDomains, setSelectedDomains] = useState<DomainType[]>([]);
   const [skillLevels, setSkillLevels] = useState<Record<string, SkillLevel>>({});
@@ -38,6 +39,8 @@ export default function SetupScreen() {
   // Per-domain chosen training days (Set of 3-letter day values).
   const [schedules, setSchedules] = useState<Record<string, string[]>>({});
   const [isLoading, setIsLoading] = useState(false);
+  // UI-only: how many domains have finished, for the progress screen. Does not affect the flow.
+  const [createdCount, setCreatedCount] = useState(0);
 
   const toggleDomain = (type: DomainType) => {
     setSelectedDomains((prev) => {
@@ -77,31 +80,30 @@ export default function SetupScreen() {
 
   const handleContinue = async () => {
     if (selectedDomains.length === 0) {
-      Alert.alert('Error', 'Please select at least one domain');
+      Alert.alert('Pick something to track', 'Choose at least one area to continue.');
       return;
     }
 
     const missingSkill = selectedDomains.find((d) => !skillLevels[d]);
     if (missingSkill) {
-      const label = DOMAIN_TYPES.find((dt) => dt.type === missingSkill)?.label || missingSkill;
-      Alert.alert('Error', `Please select a skill level for ${label}`);
+      Alert.alert('Skill level needed', `Choose a skill level for ${labelFor(missingSkill)}.`);
       return;
     }
 
     // CUSTOM requires a name
     if (selectedDomains.includes('CUSTOM') && !customNames['CUSTOM']?.trim()) {
-      Alert.alert('Error', 'Please enter a name for your custom domain');
+      Alert.alert('Name needed', 'Give your custom area a name.');
       return;
     }
 
     // Each domain needs at least one training day
     const missingSchedule = selectedDomains.find((d) => !(schedules[d]?.length));
     if (missingSchedule) {
-      const label = DOMAIN_TYPES.find((dt) => dt.type === missingSchedule)?.label || missingSchedule;
-      Alert.alert('Error', `Please pick at least one training day for ${label}`);
+      Alert.alert('Training days needed', `Pick at least one day for ${labelFor(missingSchedule)}.`);
       return;
     }
 
+    setCreatedCount(0);
     setIsLoading(true);
     try {
       // Create domains sequentially so AI can avoid schedule conflicts
@@ -112,332 +114,315 @@ export default function SetupScreen() {
           customName: customNames[domainType]?.trim() || undefined,
           weeklySchedule: (schedules[domainType] ?? []).join(','),
         });
+        setCreatedCount((n) => n + 1);
       }
       router.replace('/(auth)/setup-review');
     } catch (error: any) {
-      const message = error.response?.data?.message || error.message || 'Something went wrong';
-      Alert.alert('Error', message);
+      Alert.alert('Could not set things up', friendlyError('setup', error, 'Something went wrong. Try again in a moment.'));
     } finally {
       setIsLoading(false);
     }
   };
 
+  if (isLoading) {
+    return <BuildingScreen domains={selectedDomains} customNames={customNames} done={createdCount} />;
+  }
+
+  const count = selectedDomains.length;
+
   return (
-    <View style={{ flex: 1 }}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Tell us about you</Text>
-          <Text style={styles.subtitle}>What do you want to track? Pick all that apply.</Text>
-        </View>
-
-      {/* Domain grid */}
-      <View style={styles.grid}>
-        {DOMAIN_TYPES.map((option) => {
-          const isSelected = selectedDomains.includes(option.type);
-          return (
-            <TouchableOpacity
-              key={option.type}
-              style={[styles.domainCard, isSelected && styles.domainCardSelected]}
-              onPress={() => toggleDomain(option.type)}
-            >
-              <Text style={styles.domainIcon}>{option.icon}</Text>
-              <Text style={[styles.domainLabel, isSelected && styles.domainLabelSelected]}>
-                {option.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Per-domain config: specify + skill level */}
-      {selectedDomains.length > 0 && (
-        <View style={styles.configSection}>
-          <Text style={styles.sectionTitle}>Configure your domains</Text>
-
-          {selectedDomains.map((domainType) => {
-            const domainInfo = DOMAIN_TYPES.find((d) => d.type === domainType);
-            const placeholder = SPECIFY_PLACEHOLDER[domainType] || 'Specify (optional)';
-            const displayName = domainInfo?.label || domainType;
-
-            return (
-              <View key={domainType} style={styles.domainConfig}>
-                <Text style={styles.configDomainName}>
-                  {domainInfo?.icon} {displayName}
-                </Text>
-
-                {/* Specify input — optional for all, required for CUSTOM */}
-                <TextInput
-                  style={styles.specifyInput}
-                  value={customNames[domainType] || ''}
-                  onChangeText={(text) => setCustomNameForDomain(domainType, text)}
-                  placeholder={placeholder}
-                  placeholderTextColor="#64748b"
-                />
-
-                {/* Skill level pills */}
-                <View style={styles.pillRow}>
-                  {SKILL_LEVELS.map((level) => {
-                    const isActive = skillLevels[domainType] === level.value;
-                    return (
-                      <TouchableOpacity
-                        key={level.value}
-                        style={[styles.pill, isActive && styles.pillSelected]}
-                        onPress={() => setSkillForDomain(domainType, level.value)}
-                      >
-                        <Text style={[styles.pillText, isActive && styles.pillTextSelected]}>
-                          {level.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {/* Training days */}
-                <Text style={styles.scheduleLabel}>Training days</Text>
-                <View style={styles.dayRow}>
-                  {WEEKDAYS.map((day) => {
-                    const isActive = (schedules[domainType] ?? []).includes(day.value);
-                    return (
-                      <TouchableOpacity
-                        key={day.value}
-                        style={[styles.dayChip, isActive && styles.dayChipSelected]}
-                        onPress={() => toggleDayForDomain(domainType, day.value)}
-                      >
-                        <Text style={[styles.dayChipText, isActive && styles.dayChipTextSelected]}>
-                          {day.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      {/* Continue button */}
-      <TouchableOpacity
-        style={[styles.button, isLoading && styles.buttonDisabled]}
-        onPress={handleContinue}
-        disabled={isLoading}
+    <Screen>
+      <KeyboardAvoidingView style={styles.flex} behavior={scrollKeyboard.avoidBehavior} enabled={scrollKeyboard.avoidEnabled}>
+      <ScrollView
+        {...scrollKeyboard.scrollProps}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + space.xl }]}
       >
-        {isLoading ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.buttonText}>Continue →</Text>
-        )}
-      </TouchableOpacity>
-    </ScrollView>
-
-      {/* Loading overlay while AI builds the system */}
-      {isLoading && (
-        <View style={styles.loadingOverlay}>
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="large" color="#3b82f6" />
-            <Text style={styles.loadingTitle}>Building your personalised plan</Text>
-            <Text style={styles.loadingSubtext}>Our AI is crafting metrics, milestones, and a schedule just for you...</Text>
+        <Rise>
+          <StepProgress step={2} total={3} />
+          <View style={styles.header}>
+            <AppText variant="display">What should we keep track of?</AppText>
+            <AppText tone="secondary">Pick everything you do. We build the plan for each.</AppText>
           </View>
-        </View>
-      )}
-    </View>
+
+          <View style={styles.chipWrap}>
+            {DOMAIN_TYPES.map((option) => {
+              const isSelected = selectedDomains.includes(option.type);
+              return (
+                <GlassChip
+                  key={option.type}
+                  label={option.type === 'CUSTOM' ? 'Something else' : option.label}
+                  selected={isSelected}
+                  onPress={() => toggleDomain(option.type)}
+                  leading={
+                    <DomainIcon
+                      type={option.type}
+                      size={icon.small}
+                      color={isSelected ? colors.accent : colors.textSecondary}
+                    />
+                  }
+                />
+              );
+            })}
+          </View>
+
+          {selectedDomains.map((domainType) => (
+            <GlassPanel key={domainType} style={styles.config}>
+              <View style={styles.configTitle}>
+                <DomainIcon type={domainType} color={colors.accent} />
+                <AppText variant="rowMedium">{labelFor(domainType)}</AppText>
+              </View>
+
+              {/* Specify input — optional for all, required for CUSTOM */}
+              <GlassInput
+                label={domainType === 'CUSTOM' ? 'Name' : 'Anything specific? (optional)'}
+                value={customNames[domainType] || ''}
+                onChangeText={(text) => setCustomNameForDomain(domainType, text)}
+                placeholder={SPECIFY_PLACEHOLDER[domainType] || 'Optional'}
+              />
+
+              <AppText variant="captionMedium" tone="secondary" style={styles.fieldLabel}>
+                Skill level
+              </AppText>
+              <View style={styles.chipWrap}>
+                {SKILL_LEVELS.map((level) => (
+                  <GlassChip
+                    key={level.value}
+                    label={level.label}
+                    selected={skillLevels[domainType] === level.value}
+                    onPress={() => setSkillForDomain(domainType, level.value)}
+                    showCheck={false}
+                  />
+                ))}
+              </View>
+
+              <AppText variant="captionMedium" tone="secondary" style={styles.fieldLabel}>
+                Training days
+              </AppText>
+              <View style={styles.chipWrap}>
+                {WEEKDAYS.map((day) => (
+                  <GlassChip
+                    key={day.value}
+                    label={day.label}
+                    selected={(schedules[domainType] ?? []).includes(day.value)}
+                    onPress={() => toggleDayForDomain(domainType, day.value)}
+                    showCheck={false}
+                    style={styles.dayChip}
+                  />
+                ))}
+              </View>
+            </GlassPanel>
+          ))}
+        </Rise>
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: insets.bottom + space.lg }]}>
+        <AppText tone="secondary">{count === 0 ? 'Nothing selected' : `${count} selected`}</AppText>
+        <GlassButton label="Continue" onPress={handleContinue} disabled={count === 0} style={styles.cta} />
+      </View>
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+}
+
+// ─── Building progress (UI only) ─────────────────────────────────────────────
+// The server reports nothing until an area is fully built, so the ring creeps toward the end of the
+// current area's share and never reaches it on its own; it jumps forward when the area really finishes.
+
+/** Share of one area's slice the ring creeps to while waiting (never 100%: only real completion fills it). */
+const CREEP_MAX = 0.9;
+/** Time constant (s) of the ease-out creep: ~63% of CREEP_MAX after this long, ~90% after 2.3x. */
+const CREEP_TAU_S = 35;
+/** After this long on one area, add a reassuring note. */
+const SLOW_AFTER_S = 45;
+/** Never show an empty ring. */
+const MIN_PROGRESS = 0.04;
+
+function buildProgress(finished: number, total: number, elapsedS: number): number {
+  if (finished >= total) return 1;
+  const creep = CREEP_MAX * (1 - Math.exp(-elapsedS / CREEP_TAU_S));
+  return Math.max((finished + creep) / total, MIN_PROGRESS);
+}
+
+/**
+ * Seconds since `key` last changed, ticking once a second. Based on wall-clock time, so it stays
+ * correct if the app is backgrounded and timers pause.
+ */
+function useElapsedSince(key: number): number {
+  const [start, setStart] = useState(() => ({ key, at: Date.now() }));
+  const [now, setNow] = useState(() => Date.now());
+  // Restart in the same render the key changes. Resetting in an effect left one frame where the new
+  // count was combined with the previous area's elapsed time, so the ring overshot and fell back.
+  const restarted = start.key !== key;
+  if (restarted) {
+    const t = Date.now();
+    setStart({ key, at: t });
+    setNow(t);
+  }
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return restarted ? 0 : Math.max(0, (now - start.at) / 1000);
+}
+
+/** "Setting things up" screen shown while domains are created. */
+function BuildingScreen({
+  domains,
+  customNames,
+  done,
+}: {
+  domains: DomainType[];
+  customNames: Record<string, string>;
+  done: number;
+}) {
+  const insets = useSafeAreaInsets();
+  const total = Math.max(domains.length, 1);
+  const finished = Math.min(done, total);
+  const elapsed = useElapsedSince(finished); // seconds spent on the area being built now
+  // The ring only ever moves forward, whatever the timing of re-renders.
+  const shown = useRef(0);
+  shown.current = Math.max(shown.current, buildProgress(finished, total, elapsed));
+  const progress = shown.current;
+  const label =
+    finished >= total
+      ? 'Done'
+      : total === 1
+        ? 'Building your plan'
+        : finished === total - 1
+          ? 'Almost there'
+          : `${finished} of ${total} ready`;
+  // Each area takes the server a minute or two; say so once the wait gets long, so it never looks stuck.
+  const slow = elapsed >= SLOW_AFTER_S;
+
+  return (
+    <Screen>
+      <View style={[styles.content, { paddingTop: insets.top + space.xl }]}>
+        <Rise>
+          <StepProgress step={3} total={3} />
+          <View style={styles.header}>
+            <AppText variant="display">Setting things up for you</AppText>
+            <AppText tone="secondary">Plans, metrics and reminders, built around you.</AppText>
+          </View>
+
+          <View style={styles.ringWrap}>
+            <ProgressRing progress={progress}>
+              <AppText tone="secondary">{label}</AppText>
+            </ProgressRing>
+          </View>
+
+          <View style={styles.steps}>
+            {domains.map((d, i) => {
+              const name = customNames[d]?.trim() || labelFor(d);
+              const state = i < done ? 'done' : i === done ? 'active' : 'pending';
+              return (
+                <View key={d} style={styles.stepRow}>
+                  <View style={styles.stepIcon}>
+                    {state === 'done' ? (
+                      <CircleCheck size={22} color={colors.accent} strokeWidth={icon.stroke} />
+                    ) : state === 'active' ? (
+                      <ActivityIndicator size="small" color={colors.accent} />
+                    ) : (
+                      <View style={styles.pendingDot} />
+                    )}
+                  </View>
+                  <AppText tone={state === 'done' ? 'primary' : 'secondary'}>{`${name}: plan, metrics and goals`}</AppText>
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={styles.nothingToDo}>
+            {slow ? (
+              <AppText variant="caption" tone="secondary" style={styles.noteLine}>
+                Still working. Each area takes a minute or two.
+              </AppText>
+            ) : null}
+            <AppText variant="caption" tone="secondary" style={styles.noteLine}>
+              There's nothing for you to do.
+            </AppText>
+          </View>
+        </Rise>
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
+  flex: { flex: 1 },
   content: {
-    padding: 24,
-    paddingTop: 60,
-    paddingBottom: 40,
+    paddingHorizontal: space.gutter,
+    paddingBottom: space.huge,
   },
   header: {
-    marginBottom: 28,
+    gap: space.sm,
+    marginTop: space.xxxl,
+    marginBottom: space.xxl,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#94a3b8',
-  },
-  grid: {
+  chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 24,
+    gap: space.sm,
   },
-  domainCard: {
-    width: '30%',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#334155',
+  config: {
+    marginTop: space.xl,
+    gap: space.md,
   },
-  domainCardSelected: {
-    borderColor: '#3b82f6',
-    backgroundColor: '#1e3a5f',
-  },
-  domainIcon: {
-    fontSize: 24,
-    marginBottom: 6,
-  },
-  domainLabel: {
-    fontSize: 12,
-    color: '#94a3b8',
-    fontWeight: '500',
-  },
-  domainLabelSelected: {
-    color: '#f8fafc',
-  },
-  configSection: {
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#e2e8f0',
-    marginBottom: 16,
-  },
-  domainConfig: {
-    marginBottom: 20,
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  configDomainName: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#f8fafc',
-    marginBottom: 10,
-  },
-  specifyInput: {
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#334155',
-    marginBottom: 10,
-  },
-  pillRow: {
+  configTitle: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  pill: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 8,
-    backgroundColor: '#0f172a',
-    borderWidth: 1.5,
-    borderColor: '#334155',
     alignItems: 'center',
+    gap: space.md,
+    marginBottom: space.xs,
   },
-  pillSelected: {
-    borderColor: '#3b82f6',
-    backgroundColor: '#1e3a5f',
-  },
-  pillText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#94a3b8',
-  },
-  pillTextSelected: {
-    color: '#f8fafc',
-  },
-  scheduleLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#cbd5e1',
-    marginTop: 14,
-    marginBottom: 8,
-  },
-  dayRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+  fieldLabel: {
+    marginTop: space.sm,
   },
   dayChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: '#0f172a',
+    minWidth: 52,
+    alignItems: 'center',
+    paddingHorizontal: space.md,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+    paddingHorizontal: space.gutter,
+    paddingTop: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
+  cta: {
+    flex: 1,
+  },
+  ringWrap: {
+    alignItems: 'center',
+    marginVertical: space.huge,
+  },
+  steps: {
+    gap: space.xxl,
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  stepIcon: {
+    width: 24,
+    alignItems: 'center',
+  },
+  pendingDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: '#334155',
-    minWidth: 44,
-    alignItems: 'center',
+    borderColor: colors.glassBorder,
   },
-  dayChipSelected: {
-    borderColor: '#3b82f6',
-    backgroundColor: '#1e3a5f',
+  nothingToDo: {
+    marginTop: space.huge,
+    gap: space.sm,
   },
-  dayChipText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#94a3b8',
-  },
-  dayChipTextSelected: {
-    color: '#f8fafc',
-  },
-  button: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  loadingOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.95)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 32,
-  },
-  loadingCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 16,
-    padding: 32,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#334155',
-    width: '100%',
-  },
-  loadingTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#f8fafc',
-    marginTop: 20,
-    textAlign: 'center',
-  },
-  loadingSubtext: {
-    fontSize: 14,
-    color: '#94a3b8',
-    marginTop: 10,
-    textAlign: 'center',
-    lineHeight: 20,
+  // A little more air than the 18pt caption default.
+  noteLine: {
+    lineHeight: 22,
   },
 });

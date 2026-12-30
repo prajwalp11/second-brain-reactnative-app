@@ -1,18 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
-  Dimensions,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { BarChart } from 'react-native-chart-kit';
+import { ChartColumn, Lightbulb, TrendingDown, TrendingUp, Trophy } from 'lucide-react-native';
 import { getDomains } from '@/services/domains';
 import {
   getMetricProgress,
@@ -27,59 +16,22 @@ import { getPRsForDomain } from '@/services/domains';
 import { DomainResponse } from '@/types/domain';
 import { MetricDefinitionResponse, PersonalRecordResponse } from '@/types/session';
 import { DOMAIN_TYPES } from '@/constants/domains';
+import { AppText, GlassChip, GlassPanel, SectionHeader, StateView, TabScreen, TextTone } from '@/components/glass';
+import { BarChart } from '@/components/charts/BarChart';
+import { DomainIcon } from '@/components/icons';
+import { Rise } from '@/components/motion';
+import { colors, icon, radii, space } from '@/theme/tokens';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-const CHART_WIDTH = SCREEN_WIDTH - 64;
-
-const COLORS = {
-  bg: '#0f172a',
-  card: '#1e293b',
-  border: '#334155',
-  primary: '#3b82f6',
-  primaryDim: '#1d4ed8',
-  success: '#22c55e',
-  warning: '#f59e0b',
-  error: '#ef4444',
-  text: '#f8fafc',
-  textSecondary: '#e2e8f0',
-  textMuted: '#94a3b8',
-  textDim: '#64748b',
-  progressBg: '#1e3a5f',
-  prGold: '#fbbf24',
-} as const;
-
-const MILESTONE_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
-  UPCOMING: { label: 'Upcoming', color: COLORS.textDim },
-  IN_PROGRESS: { label: 'In Progress', color: COLORS.warning },
-  DONE: { label: 'Done', color: COLORS.success },
-  MISSED: { label: 'Missed', color: COLORS.error },
-};
-
-const CHART_CONFIG = {
-  backgroundColor: 'transparent',
-  backgroundGradientFrom: '#1e293b',
-  backgroundGradientTo: '#1e293b',
-  decimalPlaces: 1,
-  color: (opacity = 1) => `rgba(59, 130, 246, ${opacity})`,
-  labelColor: (opacity = 1) => `rgba(148, 163, 184, ${opacity})`,
-  barPercentage: 0.6,
-  propsForBackgroundLines: {
-    strokeDasharray: '4 4',
-    stroke: '#334155',
-    strokeWidth: 1,
-  },
-  propsForLabels: {
-    fontSize: 10,
-  },
+const MILESTONE_STATUS_CONFIG: Record<string, { label: string; tone: TextTone }> = {
+  UPCOMING: { label: 'Upcoming', tone: 'muted' },
+  IN_PROGRESS: { label: 'In progress', tone: 'accent' },
+  DONE: { label: 'Reached', tone: 'success' },
+  MISSED: { label: 'Missed', tone: 'danger' },
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function getDomainIcon(domainType: string): string {
-  return DOMAIN_TYPES.find((d) => d.type === domainType)?.icon ?? '📌';
-}
 
 function getDomainLabel(domain: DomainResponse): string {
   return domain.customName || DOMAIN_TYPES.find((d) => d.type === domain.domainType)?.label || domain.domainType;
@@ -98,8 +50,6 @@ function formatLocalDate(date: Date): string {
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 
 export default function ProgressScreen() {
-  const insets = useSafeAreaInsets();
-
   // ─── State ─────────────────────────────────────────────────────────────────
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -264,148 +214,102 @@ export default function ProgressScreen() {
 
   // Prepare bar chart data — last 8 sessions
   const recentChartData = chartData.slice(-8);
-  const barChartData = {
-    labels: recentChartData.map((p) => {
-      const d = new Date(p.date + 'T00:00:00');
-      return `${d.getDate()}/${d.getMonth() + 1}`;
-    }),
-    datasets: [{ data: recentChartData.map((p) => p.value) }],
-  };
+
+  const bars = recentChartData.map((p) => {
+    const d = new Date(p.date + 'T00:00:00');
+    return { label: `${d.getDate()}/${d.getMonth() + 1}`, value: p.value };
+  });
 
   // ─── Loading / Empty States ────────────────────────────────────────────────
 
   if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
-      </View>
-    );
+    return <StateView loading />;
   }
 
   if (domains.length === 0) {
-    return (
-      <View style={styles.loadingContainer}>
-        <Ionicons name="analytics-outline" size={48} color={COLORS.textDim} />
-        <Text style={styles.emptyTitle}>No active domains</Text>
-        <Text style={styles.emptySubtext}>Add a domain to start tracking progress</Text>
-      </View>
-    );
+    return <StateView message="No active areas yet. Add one to start tracking progress." />;
   }
+
+  const hasInsights =
+    !!insights && (insights.highlights.length > 0 || insights.patterns.length > 0 || insights.suggestions.length > 0);
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Progress</Text>
-      </View>
+    <TabScreen refreshing={refreshing} onRefresh={onRefresh}>
+      <Rise>
+        <AppText variant="display" style={styles.title}>
+          Progress
+        </AppText>
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
-      >
-        {/* ─── Domain Filter Pills ──────────────────────────────────── */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillRow}>
+        {/* Area filter */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.bleed}>
           {domains.map((domain) => {
             const isSelected = domain.id === selectedDomainId;
             return (
-              <TouchableOpacity
+              <GlassChip
                 key={domain.id}
-                style={[styles.pill, isSelected && styles.pillActive]}
+                label={getDomainLabel(domain)}
+                selected={isSelected}
+                showCheck={false}
                 onPress={() => setSelectedDomainId(domain.id)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.pillIcon}>{getDomainIcon(domain.domainType)}</Text>
-                <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>
-                  {getDomainLabel(domain)}
-                </Text>
-              </TouchableOpacity>
+                leading={
+                  <DomainIcon type={domain.domainType} size={icon.small} color={isSelected ? colors.accent : colors.textSecondary} />
+                }
+              />
             );
           })}
         </ScrollView>
 
-        {/* ─── Bar Chart Section ────────────────────────────────────── */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>
-            {selectedMetric?.label ?? 'Performance'} — last {recentChartData.length} sessions
-          </Text>
+        {/* Chart */}
+        <GlassPanel strong style={styles.section}>
+          <View>
+            <AppText variant="heading">{selectedMetric?.label ?? 'Performance'}</AppText>
+            <AppText variant="caption" tone="secondary">
+              {recentChartData.length > 0
+                ? `Last ${recentChartData.length} ${recentChartData.length === 1 ? 'session' : 'sessions'}${selectedMetric?.unit ? `, in ${selectedMetric.unit}` : ''}`
+                : 'No sessions yet'}
+            </AppText>
+          </View>
 
-          {/* Metric selector pills */}
           {trackableMetrics.length > 1 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.metricPillRow}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.metricChips}>
               {trackableMetrics.map((metric) => (
-                <TouchableOpacity
+                <GlassChip
                   key={metric.metricKey}
-                  style={[
-                    styles.metricPill,
-                    metric.metricKey === selectedMetricKey && styles.metricPillActive,
-                  ]}
+                  label={metric.label}
+                  selected={metric.metricKey === selectedMetricKey}
+                  showCheck={false}
                   onPress={() => setSelectedMetricKey(metric.metricKey)}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.metricPillText,
-                      metric.metricKey === selectedMetricKey && styles.metricPillTextActive,
-                    ]}
-                  >
-                    {metric.label}
-                  </Text>
-                </TouchableOpacity>
+                />
               ))}
             </ScrollView>
           )}
 
-          {/* Chart Card */}
-          <View style={styles.chartCard}>
-            {chartLoading ? (
-              <View style={styles.chartPlaceholder}>
-                <ActivityIndicator size="small" color={COLORS.primary} />
-              </View>
-            ) : recentChartData.length < 2 ? (
-              <View style={styles.chartPlaceholder}>
-                <Ionicons name="bar-chart-outline" size={32} color={COLORS.textDim} />
-                <Text style={styles.chartPlaceholderText}>
-                  Log more sessions to see chart data
-                </Text>
-              </View>
-            ) : (
-              <>
-                <BarChart
-                  data={barChartData}
-                  width={CHART_WIDTH}
-                  height={180}
-                  yAxisSuffix={selectedMetric?.unit ? ` ${selectedMetric.unit}` : ''}
-                  yAxisLabel=""
-                  chartConfig={CHART_CONFIG}
-                  style={styles.chart}
-                  fromZero
-                  showValuesOnTopOfBars
-                  withInnerLines
-                />
-                {/* Trend summary */}
-                {recentChartData.length >= 2 && (
-                  <ChartTrend data={recentChartData} unit={selectedMetric?.unit ?? ''} />
-                )}
-              </>
-            )}
-          </View>
-        </View>
-
-        {/* ─── Personal Records Section ─────────────────────────────── */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderWithIcon}>
-            <Ionicons name="trophy" size={18} color={COLORS.prGold} />
-            <Text style={styles.sectionTitle}>Personal Records</Text>
-          </View>
-
-          {prs.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyCardText}>No PRs yet — keep logging!</Text>
+          {chartLoading ? (
+            <View style={styles.chartPlaceholder}>
+              <ActivityIndicator size="small" color={colors.accent} />
             </View>
+          ) : recentChartData.length < 2 ? (
+            <View style={styles.chartPlaceholder}>
+              <ChartColumn size={28} color={colors.textMuted} strokeWidth={icon.stroke} />
+              <AppText variant="caption" tone="secondary" center>
+                Log a couple more sessions to see a chart.
+              </AppText>
+            </View>
+          ) : (
+            <>
+              <BarChart data={bars} />
+              <ChartTrend data={recentChartData} unit={selectedMetric?.unit ?? ''} />
+            </>
+          )}
+        </GlassPanel>
+
+        {/* Personal records */}
+        <View style={styles.section}>
+          <SectionHeader title="Personal records" />
+          {prs.length === 0 ? (
+            <AppText tone="secondary">No records yet. They show up as you log.</AppText>
           ) : (
             <View style={styles.prGrid}>
               {prs.map((pr) => (
@@ -415,77 +319,52 @@ export default function ProgressScreen() {
           )}
         </View>
 
-        {/* ─── Milestones Section ───────────────────────────────────── */}
-        {insights && (insights.highlights.length > 0 || insights.patterns.length > 0 || insights.suggestions.length > 0) && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeaderWithIcon}>
-              <Ionicons name="bulb" size={18} color="#fbbf24" />
-              <Text style={styles.sectionTitle}>AI Insights</Text>
+        {/* AI insights */}
+        {hasInsights && insights && (
+          <GlassPanel style={styles.section}>
+            <View style={styles.iconHead}>
+              <Lightbulb size={icon.small} color={colors.accent} strokeWidth={icon.stroke} />
+              <AppText variant="heading">What we noticed</AppText>
             </View>
-
-            {insights.highlights.length > 0 && (
-              <View style={styles.insightCard}>
-                <Text style={styles.insightCardLabel}>✨ Highlights</Text>
-                {insights.highlights.map((h, i) => (
-                  <Text key={i} style={styles.insightText}>• {h}</Text>
-                ))}
-              </View>
-            )}
-
-            {insights.patterns.length > 0 && (
-              <View style={styles.insightCard}>
-                <Text style={styles.insightCardLabel}>📊 Patterns</Text>
-                {insights.patterns.map((p, i) => (
-                  <Text key={i} style={styles.insightText}>• {p}</Text>
-                ))}
-              </View>
-            )}
-
-            {insights.suggestions.length > 0 && (
-              <View style={styles.insightCard}>
-                <Text style={styles.insightCardLabel}>💡 Suggestions</Text>
-                {insights.suggestions.map((s, i) => (
-                  <Text key={i} style={styles.insightText}>• {s}</Text>
-                ))}
-              </View>
-            )}
-          </View>
+            <InsightGroup title="Highlights" items={insights.highlights} />
+            <InsightGroup title="Patterns" items={insights.patterns} />
+            <InsightGroup title="Suggestions" items={insights.suggestions} />
+          </GlassPanel>
         )}
 
-        {/* ─── Milestones Section (original) ────────────────────────── */}
+        {/* Milestones */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Milestones</Text>
-
+          <SectionHeader title="Milestones" />
           {milestones.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyCardText}>No milestones yet</Text>
-            </View>
+            <AppText tone="secondary">No milestones yet.</AppText>
           ) : (
-            <>
-              {activeMilestones.map((m) => (
-                <MilestoneCard key={m.id} milestone={m} />
+            <GlassPanel padded={false}>
+              {activeMilestones.map((m, i) => (
+                <MilestoneRow key={m.id} milestone={m} divider={i > 0} />
               ))}
               {doneMilestones.length > 0 && (
-                <Text style={styles.completedLabel}>Completed</Text>
+                <AppText
+                  variant="captionMedium"
+                  tone="muted"
+                  style={[styles.completedLabel, activeMilestones.length > 0 && styles.divider]}
+                >
+                  Reached
+                </AppText>
               )}
               {doneMilestones.map((m) => (
-                <MilestoneCard key={m.id} milestone={m} />
+                <MilestoneRow key={m.id} milestone={m} divider />
               ))}
-            </>
+            </GlassPanel>
           )}
         </View>
 
-        {/* ─── Tasks Section ────────────────────────────────────────── */}
-        {/* Removed: tasks are shown on Home (same getTasks API) — redundant here. */}
-
-        {/* Bottom spacer for tab bar */}
-        <View style={{ height: 100 }} />
-      </ScrollView>
-    </View>
+        {/* Tasks are shown on Home (same getTasks API) — not repeated here. */}
+      </Rise>
+    </TabScreen>
   );
 }
 
-// ─── Chart Trend Component ───────────────────────────────────────────────────
+// ─── Chart Trend ─────────────────────────────────────────────────────────────
 
 function ChartTrend({ data, unit }: { data: TimeSeriesPoint[]; unit: string }) {
   const first = data[0].value;
@@ -493,91 +372,104 @@ function ChartTrend({ data, unit }: { data: TimeSeriesPoint[]; unit: string }) {
   const diff = last - first;
   const isUp = diff >= 0;
   const diffDisplay = Math.abs(diff) % 1 === 0 ? Math.abs(diff) : Math.abs(diff).toFixed(1);
+  const Trend = isUp ? TrendingUp : TrendingDown;
+  const tone: TextTone = isUp ? 'success' : 'danger';
 
   return (
-    <View style={styles.trendRow}>
-      <Ionicons
-        name={isUp ? 'trending-up' : 'trending-down'}
-        size={18}
-        color={isUp ? COLORS.success : COLORS.error}
-      />
-      <Text style={[styles.trendText, { color: isUp ? COLORS.success : COLORS.error }]}>
-        {isUp ? '+' : '-'}{diffDisplay}{unit ? ` ${unit}` : ''}
-      </Text>
-      <Text style={styles.trendSubtext}>
-        {first}{unit} → {last}{unit} over {data.length} sessions
-      </Text>
+    <View style={styles.trend}>
+      <Trend size={icon.small} color={isUp ? colors.success : colors.danger} strokeWidth={icon.stroke} />
+      <AppText variant="captionMedium" tone={tone}>
+        {`${isUp ? '+' : '-'}${diffDisplay}${unit ? ` ${unit}` : ''}`}
+      </AppText>
+      <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
+        {`${first}${unit} to ${last}${unit} over ${data.length} sessions`}
+      </AppText>
     </View>
   );
 }
 
-// ─── PR Card Component ───────────────────────────────────────────────────────
+// ─── PR tile ─────────────────────────────────────────────────────────────────
 
 function PRCard({ pr }: { pr: PersonalRecordResponse }) {
   const delta = pr.delta != null ? pr.delta : null;
   const deltaDisplay = delta != null ? (delta > 0 ? `+${delta}` : `${delta}`) : null;
 
   return (
-    <View style={styles.prCard}>
-      <View style={styles.prCardHeader}>
-        <Ionicons name="trophy" size={14} color={COLORS.prGold} />
-        <Text style={styles.prLabel} numberOfLines={1}>{pr.label}</Text>
+    <GlassPanel radius={radii.tile} style={styles.prTile}>
+      <View style={styles.iconHead}>
+        <Trophy size={14} color={colors.accent} strokeWidth={icon.stroke} />
+        <AppText variant="caption" tone="secondary" numberOfLines={1} style={styles.flex}>
+          {pr.label}
+        </AppText>
       </View>
-      <Text style={styles.prValue}>
-        {pr.value}{pr.unit ? ` ${pr.unit}` : ''}
-      </Text>
+      <AppText variant="metric">{`${pr.value}${pr.unit ? ` ${pr.unit}` : ''}`}</AppText>
       <View style={styles.prFooter}>
         {deltaDisplay && (
-          <Text style={[styles.prDelta, { color: (delta ?? 0) > 0 ? COLORS.success : COLORS.error }]}>
-            {deltaDisplay}{pr.unit}
-          </Text>
+          <AppText variant="micro" tone={(delta ?? 0) > 0 ? 'success' : 'danger'}>
+            {`${deltaDisplay}${pr.unit}`}
+          </AppText>
         )}
-        <Text style={styles.prDate}>{formatDate(pr.achievedAt)}</Text>
+        <AppText variant="micro" tone="muted">
+          {formatDate(pr.achievedAt)}
+        </AppText>
       </View>
+    </GlassPanel>
+  );
+}
+
+// ─── Insight group ───────────────────────────────────────────────────────────
+
+function InsightGroup({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <View style={styles.insightGroup}>
+      <AppText variant="captionMedium" tone="secondary">
+        {title}
+      </AppText>
+      {items.map((item, i) => (
+        <View key={i} style={styles.bulletRow}>
+          <View style={styles.bullet} />
+          <AppText style={styles.flex}>{item}</AppText>
+        </View>
+      ))}
     </View>
   );
 }
 
-// ─── Milestone Card Component ────────────────────────────────────────────────
+// ─── Milestone row ───────────────────────────────────────────────────────────
 
-function MilestoneCard({ milestone }: { milestone: MilestoneResponse }) {
+function MilestoneRow({ milestone, divider }: { milestone: MilestoneResponse; divider?: boolean }) {
   const config = MILESTONE_STATUS_CONFIG[milestone.status] ?? MILESTONE_STATUS_CONFIG.UPCOMING;
   const progress = milestone.progressPercent != null ? Math.min(milestone.progressPercent, 100) : 0;
   const currentDisplay = milestone.currentValue != null ? milestone.currentValue : 0;
   const isDone = milestone.status === 'DONE';
 
   return (
-    <View style={styles.milestoneCard}>
-      <View style={styles.milestoneHeader}>
-        <Text style={styles.milestoneLabel} numberOfLines={1}>
+    <View style={[styles.milestone, divider && styles.divider]}>
+      <View style={styles.milestoneHead}>
+        <AppText variant="row" style={styles.flex} numberOfLines={2}>
           {milestone.label}
-        </Text>
-        <View style={[styles.statusPill, { backgroundColor: config.color + '20' }]}>
-          <Text style={[styles.statusPillText, { color: config.color }]}>{config.label}</Text>
-        </View>
+        </AppText>
+        <AppText variant="captionMedium" tone={config.tone}>
+          {config.label}
+        </AppText>
       </View>
 
       {/* Progress bar — only while in progress; a DONE milestone doesn't need a bar. */}
       {!isDone && (
-        <View style={styles.progressBarBg}>
-          <View
-            style={[
-              styles.progressBarFill,
-              { width: `${progress}%`, backgroundColor: config.color },
-            ]}
-          />
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${progress}%` }]} />
         </View>
       )}
 
-      {/* Values */}
       <View style={styles.milestoneValues}>
-        <Text style={styles.milestoneValueText}>
+        <AppText variant="caption" tone="secondary">
           {isDone
             ? `Target ${milestone.targetValue}${milestone.unit ? ` ${milestone.unit}` : ''} reached`
             : `${currentDisplay} / ${milestone.targetValue}${milestone.unit ? ` ${milestone.unit}` : ''}`}
-        </Text>
+        </AppText>
         {milestone.deadline && (
-          <Text style={styles.milestoneDeadline}>Due {formatDate(milestone.deadline)}</Text>
+          <AppText variant="caption" tone="muted">{`Due ${formatDate(milestone.deadline)}`}</AppText>
         )}
       </View>
     </View>
@@ -587,304 +479,102 @@ function MilestoneCard({ milestone }: { milestone: MilestoneResponse }) {
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
+  flex: { flex: 1 },
+  title: {
+    marginBottom: space.xl,
   },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
+  bleed: {
+    marginHorizontal: -space.gutter,
   },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: COLORS.text,
-    marginTop: 12,
+  chips: {
+    gap: space.sm,
+    paddingHorizontal: space.gutter,
   },
-  emptySubtext: {
-    fontSize: 14,
-    color: COLORS.textDim,
+  metricChips: {
+    gap: space.sm,
   },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-  },
-
-  // ─── Domain Pills ──────────────────────────────────────────────
-  pillRow: {
-    marginBottom: 20,
-    flexGrow: 0,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginRight: 8,
-  },
-  pillActive: {
-    backgroundColor: COLORS.primary + '20',
-    borderColor: COLORS.primary,
-  },
-  pillIcon: {
-    fontSize: 14,
-    marginRight: 6,
-  },
-  pillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-  },
-  pillTextActive: {
-    color: COLORS.primary,
-  },
-
-  // ─── Sections ──────────────────────────────────────────────────
   section: {
-    marginBottom: 28,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 12,
-  },
-  sectionHeaderWithIcon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 0,
-  },
-  completedLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textDim,
-    marginTop: 12,
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-
-  // ─── Metric Pills ─────────────────────────────────────────────
-  metricPillRow: {
-    flexGrow: 0,
-    marginBottom: 12,
-  },
-  metricPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginRight: 8,
-  },
-  metricPillActive: {
-    backgroundColor: COLORS.primaryDim + '30',
-    borderColor: COLORS.primary,
-  },
-  metricPillText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: COLORS.textMuted,
-  },
-  metricPillTextActive: {
-    color: COLORS.primary,
-  },
-
-  // ─── Chart ─────────────────────────────────────────────────────
-  chartCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
-    alignItems: 'center',
-  },
-  chart: {
-    borderRadius: 8,
+    marginTop: space.xxl,
+    gap: space.md,
   },
   chartPlaceholder: {
-    height: 160,
-    justifyContent: 'center',
+    height: 180,
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    gap: space.sm,
   },
-  chartPlaceholderText: {
-    fontSize: 13,
-    color: COLORS.textDim,
-    textAlign: 'center',
-  },
-  trendRow: {
+  trend: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-    flexWrap: 'wrap',
+    gap: space.sm,
   },
-  trendText: {
-    fontSize: 14,
-    fontWeight: '700',
+  iconHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
   },
-  trendSubtext: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-  },
-
-  // ─── PRs ───────────────────────────────────────────────────────
   prGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: space.md,
   },
-  prCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 12,
-    width: (SCREEN_WIDTH - 32 - 10) / 2,
-  },
-  prCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  },
-  prLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-    flex: 1,
-  },
-  prValue: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 4,
+  prTile: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    gap: space.xs,
   },
   prFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: space.sm,
   },
-  prDelta: {
-    fontSize: 11,
-    fontWeight: '700',
+  insightGroup: {
+    gap: space.sm,
   },
-  prDate: {
-    fontSize: 10,
-    color: COLORS.textDim,
-  },
-
-  // ─── Milestones ────────────────────────────────────────────────
-  milestoneCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    marginBottom: 10,
-  },
-  milestoneHeader: {
+  bulletRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
+    alignItems: 'flex-start',
+    gap: space.md,
   },
-  milestoneLabel: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: COLORS.text,
-    flex: 1,
-    marginRight: 8,
+  bullet: {
+    width: 5,
+    height: 5,
+    borderRadius: radii.round,
+    backgroundColor: colors.accent,
+    marginTop: 9,
   },
-  statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
+  milestone: {
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+    gap: space.sm,
   },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '600',
+  divider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
   },
-  progressBarBg: {
+  milestoneHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.md,
+  },
+  track: {
     height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.progressBg,
+    borderRadius: radii.round,
+    backgroundColor: colors.glassFill,
     overflow: 'hidden',
-    marginBottom: 8,
   },
-  progressBarFill: {
+  fill: {
     height: '100%',
-    borderRadius: 3,
+    borderRadius: radii.round,
+    backgroundColor: colors.accent,
   },
   milestoneValues: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: space.md,
   },
-  milestoneValueText: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
-  milestoneDeadline: {
-    fontSize: 11,
-    color: COLORS.textDim,
-  },
-
-  // ─── Empty Card ────────────────────────────────────────────────
-  emptyCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 24,
-    alignItems: 'center',
-  },
-  emptyCardText: {
-    fontSize: 13,
-    color: COLORS.textDim,
-  },
-
-  // ─── Insights ──────────────────────────────────────────────────
-  insightCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    marginBottom: 10,
-  },
-  insightCardLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 8,
-  },
-  insightText: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-    lineHeight: 20,
-    marginBottom: 4,
+  completedLabel: {
+    paddingHorizontal: space.xl,
+    paddingTop: space.lg,
   },
 });

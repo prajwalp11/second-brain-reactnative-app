@@ -1,18 +1,12 @@
 import { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  Alert,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Alert, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { ChevronLeft } from 'lucide-react-native';
 import { registerUser } from '@/services/auth';
+import { AppText, FormScreen, GlassButton, GlassInput, IconButton, StepProgress } from '@/components/glass';
+import { Rise } from '@/components/motion';
+import { space } from '@/theme/tokens';
+import { errorStatus, friendlyError } from '@/services/errors';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -21,238 +15,153 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleRegister = async () => {
     if (!firstName || !lastName || !email || !password || !confirmPassword) {
-      Alert.alert('Error', 'Please fill in all fields');
+      Alert.alert('Missing details', 'Fill in every field to create your account.');
       return;
     }
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+      Alert.alert('Passwords do not match', 'Type the same password in both fields.');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+      Alert.alert('Password too short', 'Use at least 6 characters.');
       return;
     }
 
     setIsLoading(true);
     try {
       await registerUser({ firstName, lastName, email, password });
-      Alert.alert('Verify your email', 'We sent you a 6-digit code to verify your account.', [
+      Alert.alert('Check your email', 'We sent a 6-digit code to verify your account.', [
         { text: 'OK', onPress: () => router.replace({ pathname: '/(auth)/verify-email', params: { email } }) },
       ]);
     } catch (error: any) {
-      console.log('Registration error:', JSON.stringify(error.response?.data, null, 2));
-      console.log('Error message:', error.message);
-      const message = error.response?.data?.message || error.message || 'Registration failed. Try again.';
-      Alert.alert('Error', message);
+      const status = errorStatus(error);
+      Alert.alert(
+        'Could not create account',
+        friendlyError(
+          'register',
+          error,
+          status === 400 || status === 409
+            ? 'Check your details. If this email already has an account, sign in instead.'
+            : 'Something went wrong. Try again in a moment.',
+        ),
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <Text style={styles.title}>Second Brain</Text>
-          <Text style={styles.subtitle}>Create your account</Text>
+    <FormScreen opaque>
+      <Rise>
+      <View style={styles.topBar}>
+        <IconButton icon={ChevronLeft} accessibilityLabel="Back" onPress={() => router.back()} />
+      </View>
+
+      <View style={styles.header}>
+        <StepProgress step={1} total={2} />
+        <AppText variant="display" style={styles.title}>
+          Create your account
+        </AppText>
+        <AppText tone="secondary">It takes a minute. We set up the rest.</AppText>
+      </View>
+
+      <View style={styles.form}>
+        <View style={styles.nameRow}>
+          <GlassInput
+            label="First name"
+            value={firstName}
+            onChangeText={setFirstName}
+            placeholder="Alex"
+            autoCapitalize="words"
+            autoComplete="given-name"
+            textContentType="givenName"
+            containerStyle={styles.flex}
+          />
+          <GlassInput
+            label="Last name"
+            value={lastName}
+            onChangeText={setLastName}
+            placeholder="Rivera"
+            autoCapitalize="words"
+            autoComplete="family-name"
+            textContentType="familyName"
+            containerStyle={styles.flex}
+          />
         </View>
+        <GlassInput
+          label="Email"
+          value={email}
+          onChangeText={setEmail}
+          placeholder="you@example.com"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoComplete="email"
+          textContentType="emailAddress"
+          autoCorrect={false}
+        />
+        <GlassInput
+          label="Password"
+          secure
+          value={password}
+          onChangeText={setPassword}
+          placeholder="At least 6 characters"
+          autoComplete="new-password"
+          textContentType="newPassword"
+          autoCapitalize="none"
+        />
+        <GlassInput
+          label="Confirm password"
+          secure
+          value={confirmPassword}
+          onChangeText={setConfirmPassword}
+          placeholder="Type it again"
+          autoComplete="new-password"
+          textContentType="newPassword"
+          autoCapitalize="none"
+        />
 
-        <View style={styles.form}>
-          <View style={styles.row}>
-            <View style={styles.halfInput}>
-              <Text style={styles.label}>First Name</Text>
-              <TextInput
-                style={styles.input}
-                value={firstName}
-                onChangeText={setFirstName}
-                placeholder="John"
-                placeholderTextColor="#64748b"
-                autoCapitalize="words"
-              />
-            </View>
-            <View style={styles.halfInput}>
-              <Text style={styles.label}>Last Name</Text>
-              <TextInput
-                style={styles.input}
-                value={lastName}
-                onChangeText={setLastName}
-                placeholder="Doe"
-                placeholderTextColor="#64748b"
-                autoCapitalize="words"
-              />
-            </View>
-          </View>
+        <GlassButton label="Continue" onPress={handleRegister} loading={isLoading} style={styles.cta} />
+      </View>
 
-          <View style={styles.field}>
-            <Text style={styles.label}>Email</Text>
-            <TextInput
-              style={styles.input}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="john@example.com"
-              placeholderTextColor="#64748b"
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Password</Text>
-            <View style={styles.passwordContainer}>
-              <TextInput
-                style={styles.passwordInput}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="••••••••"
-                placeholderTextColor="#64748b"
-                secureTextEntry={!showPassword}
-              />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeButton}>
-                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#94a3b8" />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Confirm Password</Text>
-            <View style={styles.passwordContainer}>
-              <TextInput
-                style={styles.passwordInput}
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-                placeholder="••••••••"
-                placeholderTextColor="#64748b"
-                secureTextEntry={!showConfirmPassword}
-              />
-              <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeButton}>
-                <Ionicons name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#94a3b8" />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.button, isLoading && styles.buttonDisabled]}
-            onPress={handleRegister}
-            disabled={isLoading}
-          >
-            <Text style={styles.buttonText}>
-              {isLoading ? 'Creating Account...' : 'Create Account'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={() => router.push('/(auth)/login')}>
-            <Text style={styles.linkText}>
-              Already have an account? <Text style={styles.linkBold}>Sign in</Text>
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <View style={styles.footer}>
+        <AppText tone="secondary">Have an account?</AppText>
+        <GlassButton label="Sign in" variant="text" compact onPress={() => router.push('/(auth)/login')} />
+      </View>
+      </Rise>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 48,
+  flex: { flex: 1 },
+  topBar: {
+    marginBottom: space.xxl,
   },
   header: {
-    marginBottom: 32,
+    gap: space.sm,
+    marginBottom: space.xxxl,
   },
   title: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#94a3b8',
+    marginTop: space.lg,
   },
   form: {
-    gap: 16,
+    gap: space.lg,
   },
-  row: {
+  nameRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: space.md,
   },
-  halfInput: {
-    flex: 1,
+  cta: {
+    marginTop: space.sm,
   },
-  field: {},
-  label: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#cbd5e1',
-    marginBottom: 6,
-  },
-  input: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  passwordContainer: {
+  footer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  passwordInput: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#f8fafc',
-  },
-  eyeButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  button: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  linkText: {
-    textAlign: 'center',
-    color: '#94a3b8',
-    fontSize: 14,
-    marginTop: 16,
-  },
-  linkBold: {
-    color: '#3b82f6',
-    fontWeight: '600',
+    justifyContent: 'center',
+    marginTop: space.xl,
   },
 });

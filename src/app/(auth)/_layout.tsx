@@ -5,7 +5,9 @@ export default function AuthLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: '#0f172a' },
+        // Transparent so the root aurora shows through; fade keeps transitions calm over the backdrop.
+        contentStyle: { backgroundColor: 'transparent' },
+        animation: 'fade',
       }}
     />
   );

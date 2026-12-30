@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react-native';
 import { getDomains } from '@/services/domains';
 import { DomainResponse } from '@/types/domain';
 import { DOMAIN_TYPES } from '@/constants/domains';
+import { AppText, GlassButton, GlassPanel, IconButton, Screen } from '@/components/glass';
+import { DomainIcon } from '@/components/icons';
+import { Rise } from '@/components/motion';
+import { colors, icon, radii, space } from '@/theme/tokens';
 
 export default function SetupReviewScreen() {
   const router = useRouter();
@@ -36,17 +33,13 @@ export default function SetupReviewScreen() {
     }
   };
 
-  const getDomainIcon = (domainType: string) => {
-    return DOMAIN_TYPES.find((d) => d.type === domainType)?.icon || '📋';
-  };
-
   const getDomainLabel = (domain: DomainResponse) => {
     const baseLabel = DOMAIN_TYPES.find((d) => d.type === domain.domainType)?.label || domain.domainType;
     if (domain.customName) {
       if (domain.domainType === 'CUSTOM') {
         return domain.customName;
       }
-      return `${baseLabel} — ${domain.customName}`;
+      return `${baseLabel}: ${domain.customName}`;
     }
     return baseLabel;
   };
@@ -69,10 +62,12 @@ export default function SetupReviewScreen() {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
-        <Text style={styles.loadingText}>Loading your system...</Text>
-      </View>
+      <Screen style={styles.center}>
+        <ActivityIndicator size="large" color={colors.accent} />
+        <AppText tone="secondary" style={styles.loadingText}>
+          Loading your plan
+        </AppText>
+      </Screen>
     );
   }
 
@@ -82,297 +77,177 @@ export default function SetupReviewScreen() {
   }
 
   const domain = domains[currentIndex];
+  const skill = domain.skillLevel ? domain.skillLevel.charAt(0) + domain.skillLevel.slice(1).toLowerCase() : '';
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + 12 }]}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.title}>Your system is ready ✨</Text>
-          <Text style={styles.subtitle}>
-            {currentIndex + 1} of {domains.length}
-          </Text>
-        </View>
+    <Screen>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + space.xl }]}
+      >
+        <Rise>
+          <AppText variant="caption" tone="muted">
+            {`${currentIndex + 1} of ${domains.length}`}
+          </AppText>
+          <AppText variant="display" style={styles.title}>
+            Your plan is ready
+          </AppText>
 
-        {/* Domain card header */}
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardIcon}>{getDomainIcon(domain.domainType)}</Text>
-          <View style={styles.cardTitleWrap}>
-            <Text style={styles.cardTitle}>{getDomainLabel(domain)}</Text>
-            <View style={styles.skillBadge}>
-              <Text style={styles.skillBadgeText}>{domain.skillLevel}</Text>
+          <View style={styles.domainHead}>
+            <GlassPanel padded={false} radius={radii.tile} style={styles.iconTile}>
+              <DomainIcon type={domain.domainType} size={28} color={colors.accent} />
+            </GlassPanel>
+            <View style={styles.domainTitle}>
+              <AppText variant="title">{getDomainLabel(domain)}</AppText>
+              {skill ? <AppText tone="secondary">{skill}</AppText> : null}
             </View>
           </View>
-        </View>
 
-        {/* Plan description */}
-        {domain.planDescription && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Plan</Text>
-            <View style={styles.sectionCard}>
-              <Text style={styles.planText}>{domain.planDescription}</Text>
-            </View>
-          </View>
-        )}
+          {domain.planDescription ? (
+            <GlassPanel strong style={styles.block}>
+              <AppText variant="captionMedium" tone="secondary">
+                Plan
+              </AppText>
+              <AppText>{domain.planDescription}</AppText>
+            </GlassPanel>
+          ) : null}
 
-        {/* Weekly schedule */}
-        {domain.weeklySchedule && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Weekly Schedule</Text>
-            <View style={styles.scheduleRow}>
-              {domain.weeklySchedule.split(',').map((day, index) => {
-                // Normalize to short 3-letter day names
-                const trimmed = day.trim();
-                const short = trimmed.length > 3 ? trimmed.substring(0, 3) : trimmed;
-                return (
-                  <View key={index} style={styles.dayTag}>
-                    <Text style={styles.dayTagText}>{short}</Text>
-                  </View>
-                );
-              })}
+          {domain.weeklySchedule ? (
+            <View style={styles.block}>
+              <AppText variant="captionMedium" tone="secondary">
+                Training days
+              </AppText>
+              <View style={styles.days}>
+                {domain.weeklySchedule.split(',').map((day, index) => {
+                  // Normalize to short 3-letter day names
+                  const trimmed = day.trim();
+                  const short = trimmed.length > 3 ? trimmed.substring(0, 3) : trimmed;
+                  return (
+                    <View key={index} style={styles.dayTag}>
+                      <AppText variant="captionMedium">{short}</AppText>
+                    </View>
+                  );
+                })}
+              </View>
             </View>
-          </View>
-        )}
+          ) : null}
+        </Rise>
       </ScrollView>
 
-      {/* Footer navigation */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
-        {/* Dots indicator */}
-        {domains.length > 1 && (
-          <View style={styles.dotsRow}>
-            {domains.map((_, i) => (
-              <View key={i} style={[styles.dot, i === currentIndex && styles.dotActive]} />
-            ))}
-          </View>
-        )}
-
-        {/* Nav buttons */}
-        {domains.length > 1 && (
+      <View style={[styles.footer, { paddingBottom: insets.bottom + space.lg }]}>
+        {domains.length > 1 ? (
           <View style={styles.navRow}>
-            <TouchableOpacity
-              style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
-              onPress={goPrev}
-              disabled={currentIndex === 0}
-            >
-              <Text style={[styles.navButtonText, currentIndex === 0 && styles.navButtonTextDisabled]}>
-                ← Previous
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.navButton, currentIndex === domains.length - 1 && styles.navButtonDisabled]}
+            <IconButton icon={ChevronLeft} accessibilityLabel="Previous" onPress={goPrev} disabled={currentIndex === 0} />
+            <View style={styles.dots}>
+              {domains.map((_, i) => (
+                <View key={i} style={[styles.dot, i === currentIndex && styles.dotActive]} />
+              ))}
+            </View>
+            <IconButton
+              icon={ChevronRight}
+              accessibilityLabel="Next"
               onPress={goNext}
               disabled={currentIndex === domains.length - 1}
-            >
-              <Text style={[styles.navButtonText, currentIndex === domains.length - 1 && styles.navButtonTextDisabled]}>
-                Next →
-              </Text>
-            </TouchableOpacity>
+            />
           </View>
-        )}
+        ) : null}
 
-        <View style={styles.aiTip}>
-          <Ionicons name="sparkles-outline" size={15} color="#a78bfa" />
-          <Text style={styles.aiTipText}>
-            You can edit your plan, schedule, and tasks anytime from the AI chat.
-          </Text>
+        <View style={styles.tip}>
+          <Sparkles size={icon.small} color={colors.accent} strokeWidth={icon.stroke} />
+          <AppText variant="caption" tone="secondary" style={styles.tipText}>
+            Change your plan, days or tasks any time from AI chat.
+          </AppText>
         </View>
 
-        <TouchableOpacity style={styles.doneButton} onPress={handleDone}>
-          <Text style={styles.doneButtonText}>Looks good, let's go</Text>
-        </TouchableOpacity>
+        <GlassButton label="Go to home" onPress={handleDone} />
       </View>
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  content: {
-    paddingHorizontal: 24,
-    paddingBottom: 20,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#0f172a',
+  center: {
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
   },
   loadingText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#f8fafc',
-    marginTop: 20,
+    marginTop: space.lg,
   },
-
-  // Header
-  header: {
-    marginBottom: 28,
+  content: {
+    paddingHorizontal: space.gutter,
+    paddingBottom: space.xxl,
   },
   title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 6,
+    marginTop: space.sm,
+    marginBottom: space.xxxl,
   },
-  subtitle: {
-    fontSize: 14,
-    color: '#64748b',
-    fontWeight: '500',
-  },
-
-  // Card header
-  cardHeader: {
+  domainHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 24,
-    gap: 14,
+    gap: space.lg,
+    marginBottom: space.xxl,
   },
-  cardIcon: {
-    fontSize: 36,
+  iconTile: {
+    width: 60,
+    height: 60,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  cardTitleWrap: {
+  domainTitle: {
     flex: 1,
-    gap: 6,
+    gap: space.xs,
   },
-  cardTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#f8fafc',
+  block: {
+    gap: space.sm,
+    marginBottom: space.xxl,
   },
-  skillBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#374151',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  skillBadgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#94a3b8',
-    textTransform: 'capitalize',
-  },
-
-  // Sections
-  section: {
-    marginBottom: 22,
-  },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#64748b',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 10,
-  },
-  sectionCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  planText: {
-    fontSize: 15,
-    color: '#e2e8f0',
-    lineHeight: 23,
-  },
-
-  // Schedule
-  scheduleRow: {
+  days: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: space.sm,
   },
   dayTag: {
-    backgroundColor: '#1e293b',
-    width: 48,
-    paddingVertical: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
+    minWidth: 52,
+    paddingVertical: space.md,
+    paddingHorizontal: space.md,
+    borderRadius: radii.chip,
+    backgroundColor: colors.glassSelected,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.accent,
     alignItems: 'center',
   },
-  dayTagText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#e2e8f0',
-  },
-
-  // Footer
   footer: {
-    paddingHorizontal: 24,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 6,
-    marginBottom: 16,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#334155',
-  },
-  dotActive: {
-    backgroundColor: '#3b82f6',
-    width: 20,
+    paddingHorizontal: space.gutter,
+    paddingTop: space.lg,
+    gap: space.lg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
   },
   navRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  navButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 4,
-  },
-  navButtonDisabled: {
-    opacity: 0.3,
-  },
-  navButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#60a5fa',
-  },
-  navButtonTextDisabled: {
-    color: '#64748b',
-  },
-  doneButton: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 12,
-    paddingVertical: 16,
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  doneButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  aiTip: {
+  dots: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#1e1b4b',
-    borderWidth: 1,
-    borderColor: '#3730a3',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
+    gap: space.sm,
   },
-  aiTipText: {
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.glassBorder,
+  },
+  dotActive: {
+    width: 18,
+    backgroundColor: colors.accent,
+  },
+  tip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  tipText: {
     flex: 1,
-    fontSize: 12,
-    color: '#c4b5fd',
-    lineHeight: 17,
   },
 });

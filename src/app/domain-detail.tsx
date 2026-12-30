@@ -1,21 +1,18 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  Alert,
-} from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CircleCheck, Pause, Play, Sparkles, Trash2, X } from 'lucide-react-native';
 import { getDomains, getPRsForDomain, getMilestonesForDomain, pauseDomain, resumeDomain, archiveDomain, MilestoneResponse } from '@/services/domains';
 import { DomainResponse } from '@/types/domain';
 import { PersonalRecordResponse } from '@/types/session';
 import { DOMAIN_TYPES } from '@/constants/domains';
+import { AppText, GlassButton, GlassPanel, IconButton, Screen, StateView } from '@/components/glass';
+import { DomainIcon } from '@/components/icons';
+import { Rise } from '@/components/motion';
+import { colors, icon, radii, space } from '@/theme/tokens';
+
+const formatNumber = (n: number) => (n % 1 === 0 ? `${n}` : n.toFixed(1));
 
 export default function DomainDetailModal() {
   const insets = useSafeAreaInsets();
@@ -48,10 +45,6 @@ export default function DomainDetailModal() {
     if (domainId) loadDetail();
   }, [domainId]);
 
-  const getDomainIcon = (domainType: string): string => {
-    return DOMAIN_TYPES.find((d) => d.type === domainType)?.icon || '📋';
-  };
-
   const getDomainLabel = (d: DomainResponse): string => {
     return d.customName || DOMAIN_TYPES.find((dt) => dt.type === d.domainType)?.label || d.domainType;
   };
@@ -62,439 +55,285 @@ export default function DomainDetailModal() {
   };
 
   if (isLoading || !domain) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
-      </View>
-    );
+    return <StateView loading opaque />;
   }
 
   const days = parseDayTags(domain.weeklySchedule);
   const activeMilestones = milestones.filter((m) => m.status === 'IN_PROGRESS' || m.status === 'UPCOMING');
   const completedMilestones = milestones.filter((m) => m.status === 'DONE');
+  const isPaused = domain.status === 'PAUSED';
+
+  const handleEditWithAi = () => {
+    router.back();
+    // Navigate to AI tab with domain pre-selected in ADJUST_PLAN mode
+    setTimeout(() => {
+      router.push({
+        pathname: '/(tabs)/ai',
+        params: { domainId, chatMode: 'ADJUST_PLAN' },
+      });
+    }, 300);
+  };
+
+  const handlePauseResume = () => {
+    if (domain.status === 'PAUSED') {
+      Alert.alert('Resume this area?', 'Tasks and nudges will start again.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Resume',
+          onPress: async () => {
+            try {
+              await resumeDomain(domainId);
+              Alert.alert('Resumed', 'This area is active again.');
+              router.back();
+            } catch (e) {
+              Alert.alert('Could not resume', 'Try again in a moment.');
+            }
+          },
+        },
+      ]);
+    } else {
+      Alert.alert('Pause this area?', 'Tasks and nudges stop until you resume.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Pause',
+          onPress: async () => {
+            try {
+              await pauseDomain(domainId);
+              Alert.alert('Paused', 'No tasks or nudges until you resume.');
+              router.back();
+            } catch (e) {
+              Alert.alert('Could not pause', 'Try again in a moment.');
+            }
+          },
+        },
+      ]);
+    }
+  };
+
+  const handleDelete = () => {
+    Alert.alert('Delete this area?', 'This removes it and all its data from your dashboard.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await archiveDomain(domainId);
+            router.back();
+          } catch (e) {
+            Alert.alert('Could not delete', 'Try again in a moment.');
+          }
+        },
+      },
+    ]);
+  };
 
   return (
-    <View style={styles.container}>
+    <Screen opaque>
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.huge }]}
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Text style={styles.headerIcon}>{getDomainIcon(domain.domainType)}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.headerTitle}>{getDomainLabel(domain)}</Text>
-              <Text style={styles.headerSub}>
-                {domain.currentStreak}d streak · Best: {domain.longestStreak}d
-              </Text>
+        <Rise>
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={styles.iconTile}>
+              <DomainIcon type={domain.domainType} size={26} color={colors.accent} />
             </View>
+            <View style={styles.headerText}>
+              <AppText variant="title" numberOfLines={2}>
+                {getDomainLabel(domain)}
+              </AppText>
+              <AppText tone="secondary">{`${domain.currentStreak} day streak, best ${domain.longestStreak}`}</AppText>
+            </View>
+            <IconButton icon={X} accessibilityLabel="Close" onPress={() => router.back()} />
           </View>
-          <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
-            <Ionicons name="close" size={22} color="#94a3b8" />
-          </TouchableOpacity>
-        </View>
 
-        {/* PRs grid */}
-        {prs.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Personal Records</Text>
-            <View style={styles.prGrid}>
-              {prs.map((pr, idx) => (
-                <View key={idx} style={styles.prCard}>
-                  <Text style={styles.prValue}>
-                    {pr.value % 1 === 0 ? pr.value : pr.value.toFixed(1)}
-                    <Text style={styles.prUnit}> {pr.unit}</Text>
-                  </Text>
-                  <Text style={styles.prLabel}>{pr.label || pr.metricKey}</Text>
+          {/* Personal records */}
+          {prs.length > 0 && (
+            <View style={styles.section}>
+              <AppText variant="heading">Personal records</AppText>
+              <View style={styles.prGrid}>
+                {prs.map((pr, idx) => (
+                  <GlassPanel key={idx} radius={radii.tile} style={styles.prTile}>
+                    <AppText variant="metric">{formatNumber(pr.value)}</AppText>
+                    <AppText variant="caption" tone="secondary" numberOfLines={2}>
+                      {`${pr.unit ? `${pr.unit}, ` : ''}${pr.label || pr.metricKey}`}
+                    </AppText>
+                  </GlassPanel>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Active milestones */}
+          {activeMilestones.length > 0 && (
+            <View style={styles.section}>
+              <AppText variant="heading">Milestones</AppText>
+              {activeMilestones.map((m) => {
+                const progress = m.currentValue && m.targetValue ? Math.min(m.currentValue / m.targetValue, 1) : 0;
+                return (
+                  <View key={m.id} style={styles.milestone}>
+                    <View style={styles.milestoneHead}>
+                      <AppText style={styles.flex}>{m.label}</AppText>
+                      <AppText variant="captionMedium" tone="secondary">
+                        {`${m.currentValue != null ? formatNumber(m.currentValue) : '0'} / ${m.targetValue}${m.unit ? ` ${m.unit}` : ''}`}
+                      </AppText>
+                    </View>
+                    <View style={styles.track}>
+                      <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {/* Plan */}
+          {domain.planDescription ? (
+            <GlassPanel strong style={styles.section}>
+              <AppText variant="heading">Your plan</AppText>
+              <AppText tone="secondary">{domain.planDescription}</AppText>
+              {days.length > 0 && (
+                <View style={styles.days}>
+                  {days.map((day) => (
+                    <View key={day} style={styles.dayTag}>
+                      <AppText variant="captionMedium">{day}</AppText>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </GlassPanel>
+          ) : null}
+
+          {/* Completed milestones */}
+          {completedMilestones.length > 0 && (
+            <View style={styles.section}>
+              <AppText variant="heading">{`Reached (${completedMilestones.length})`}</AppText>
+              {completedMilestones.map((m) => (
+                <View key={m.id} style={styles.completed}>
+                  <CircleCheck size={icon.small} color={colors.success} strokeWidth={icon.stroke} />
+                  <AppText tone="secondary" style={styles.flex}>
+                    {`${m.label}, ${m.targetValue}${m.unit ? ` ${m.unit}` : ''}`}
+                  </AppText>
                 </View>
               ))}
             </View>
-          </View>
-        )}
+          )}
 
-        {/* Milestones */}
-        {activeMilestones.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Milestones</Text>
-            {activeMilestones.map((m) => {
-              const progress = m.currentValue && m.targetValue
-                ? Math.min(m.currentValue / m.targetValue, 1)
-                : 0;
-              return (
-                <View key={m.id} style={styles.milestoneCard}>
-                  <View style={styles.milestoneHeader}>
-                    <Text style={styles.milestoneLabel}>{m.label}</Text>
-                    <Text style={styles.milestoneProgress}>
-                      {m.currentValue != null ? (m.currentValue % 1 === 0 ? m.currentValue : m.currentValue.toFixed(1)) : '0'}
-                      /{m.targetValue}{m.unit}
-                    </Text>
-                  </View>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        )}
-
-        {/* Plan */}
-        {domain.planDescription && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Current Plan</Text>
-            <Text style={styles.planText}>{domain.planDescription}</Text>
-            {days.length > 0 && (
-              <View style={styles.dayTags}>
-                {days.map((day) => (
-                  <View key={day} style={styles.dayTag}>
-                    <Text style={styles.dayTagText}>{day}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Completed milestones */}
-        {completedMilestones.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Completed ({completedMilestones.length})</Text>
-            {completedMilestones.map((m) => (
-              <View key={m.id} style={styles.completedRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#10b981" />
-                <Text style={styles.completedText}>{m.label} — {m.targetValue}{m.unit}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* Actions */}
-        <View style={styles.actionsSection}>
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => {
-              router.back();
-              // Navigate to AI tab with domain pre-selected in ADJUST_PLAN mode
-              setTimeout(() => {
-                router.push({
-                  pathname: '/(tabs)/ai',
-                  params: { domainId, chatMode: 'ADJUST_PLAN' },
-                });
-              }, 300);
-            }}
-          >
-            <Ionicons name="sparkles-outline" size={18} color="#a78bfa" />
-            <Text style={[styles.actionButtonText, { color: '#a78bfa' }]}>Edit plan with AI</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => {
-              if (domain.status === 'PAUSED') {
-                Alert.alert(
-                  'Resume domain?',
-                  'Tasks and nudges will start generating again.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Resume',
-                      onPress: async () => {
-                        try {
-                          await resumeDomain(domainId);
-                          Alert.alert('Resumed', 'Domain is active again.');
-                          router.back();
-                        } catch (e) {
-                          Alert.alert('Error', 'Failed to resume domain.');
-                        }
-                      },
-                    },
-                  ]
-                );
-              } else {
-                Alert.alert(
-                  'Pause domain?',
-                  'Tasks and nudges will stop. You can resume anytime.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Pause',
-                      onPress: async () => {
-                        try {
-                          await pauseDomain(domainId);
-                          Alert.alert('Paused', 'Domain paused. No tasks or nudges will be generated.');
-                          router.back();
-                        } catch (e) {
-                          Alert.alert('Error', 'Failed to pause domain.');
-                        }
-                      },
-                    },
-                  ]
-                );
-              }
-            }}
-          >
-            <Ionicons
-              name={domain.status === 'PAUSED' ? 'play-circle-outline' : 'pause-circle-outline'}
-              size={18}
-              color={domain.status === 'PAUSED' ? '#10b981' : '#fbbf24'}
+          {/* Actions */}
+          <View style={styles.actions}>
+            <GlassButton
+              label="Change the plan with AI"
+              icon={<Sparkles size={icon.small} color={colors.primaryButtonText} strokeWidth={icon.stroke} />}
+              onPress={handleEditWithAi}
             />
-            <Text style={[styles.actionButtonText, { color: domain.status === 'PAUSED' ? '#10b981' : '#fbbf24' }]}>
-              {domain.status === 'PAUSED' ? 'Resume domain' : 'Pause domain'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => {
-              Alert.alert(
-                'Delete domain?',
-                'This will permanently remove this domain and all its data from your dashboard.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: async () => {
-                      try {
-                        await archiveDomain(domainId);
-                        router.back();
-                      } catch (e) {
-                        Alert.alert('Error', 'Failed to delete domain.');
-                      }
-                    },
-                  },
-                ]
-              );
-            }}
-          >
-            <Ionicons name="trash-outline" size={18} color="#ef4444" />
-            <Text style={[styles.actionButtonText, { color: '#ef4444' }]}>Delete domain</Text>
-          </TouchableOpacity>
-        </View>
-
+            <GlassButton
+              label={isPaused ? 'Resume this area' : 'Pause this area'}
+              variant="glass"
+              icon={
+                isPaused ? (
+                  <Play size={icon.small} color={colors.text} strokeWidth={icon.stroke} />
+                ) : (
+                  <Pause size={icon.small} color={colors.text} strokeWidth={icon.stroke} />
+                )
+              }
+              onPress={handlePauseResume}
+            />
+            <GlassButton
+              label="Delete this area"
+              variant="text"
+              icon={<Trash2 size={icon.small} color={colors.danger} strokeWidth={icon.stroke} />}
+              onPress={handleDelete}
+              style={styles.deleteBtn}
+            />
+          </View>
+        </Rise>
       </ScrollView>
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
+  flex: { flex: 1 },
   content: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
+    paddingHorizontal: space.gutter,
   },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-
-  // Header
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 28,
-  },
-  headerLeft: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    flex: 1,
-    marginRight: 12,
+    gap: space.md,
+    marginBottom: space.xxl,
   },
-  headerIcon: {
-    fontSize: 36,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#f8fafc',
-  },
-  headerSub: {
-    fontSize: 13,
-    color: '#f97316',
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#1e293b',
-    justifyContent: 'center',
-    alignItems: 'center',
+  iconTile: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.input,
+    backgroundColor: colors.glassFill,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.glassBorder,
+    borderTopColor: colors.glassTopEdge,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-
-  // Sections
+  headerText: {
+    flex: 1,
+    gap: space.xs,
+  },
   section: {
-    marginBottom: 24,
+    gap: space.md,
+    marginBottom: space.xxl,
   },
-  sectionTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#94a3b8',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
-
-  // PRs
   prGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: space.md,
   },
-  prCard: {
-    width: '47%',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#334155',
+  prTile: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    gap: space.xs,
   },
-  prValue: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#f8fafc',
+  milestone: {
+    gap: space.sm,
   },
-  prUnit: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#64748b',
-  },
-  prLabel: {
-    fontSize: 12,
-    color: '#94a3b8',
-    marginTop: 4,
-  },
-
-  // Milestones
-  milestoneCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-    marginBottom: 8,
-  },
-  milestoneHeader: {
+  milestoneHead: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: space.md,
   },
-  milestoneLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#e2e8f0',
-    flex: 1,
-  },
-  milestoneProgress: {
-    fontSize: 12,
-    color: '#64748b',
-    fontWeight: '500',
-  },
-  progressTrack: {
+  track: {
     height: 6,
-    backgroundColor: '#334155',
-    borderRadius: 3,
+    borderRadius: radii.round,
+    backgroundColor: colors.glassFill,
     overflow: 'hidden',
   },
-  progressFill: {
+  fill: {
     height: '100%',
-    backgroundColor: '#a78bfa',
-    borderRadius: 3,
+    borderRadius: radii.round,
+    backgroundColor: colors.accent,
   },
-
-  // Plan
-  planText: {
-    fontSize: 14,
-    color: '#e2e8f0',
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  dayTags: {
+  days: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: space.sm,
   },
   dayTag: {
-    backgroundColor: '#1e293b',
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: '#334155',
+    paddingVertical: space.sm,
+    paddingHorizontal: space.md,
+    borderRadius: radii.chip,
+    backgroundColor: colors.glassSelected,
   },
-  dayTagText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#3b82f6',
-  },
-
-  // Resource
-  resourceCard: {
+  completed: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-    gap: 12,
+    gap: space.sm,
   },
-  resourceContent: {
-    flex: 1,
+  actions: {
+    gap: space.md,
+    marginTop: space.sm,
   },
-  resourceTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#f8fafc',
-    lineHeight: 18,
-  },
-  resourceUrl: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 3,
-  },
-
-  // Completed milestones
-  completedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
-  },
-  completedText: {
-    fontSize: 13,
-    color: '#64748b',
-  },
-
-  // Actions
-  actionsSection: {
-    marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#334155',
-    paddingTop: 20,
-    gap: 4,
-  },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 14,
-    paddingHorizontal: 4,
-  },
-  actionButtonText: {
-    fontSize: 15,
-    fontWeight: '500',
+  deleteBtn: {
+    alignSelf: 'center',
   },
 });

@@ -1,20 +1,17 @@
-import { useState, useRef, useCallback, type ComponentRef } from 'react';
+import { memo, useState, useRef, useCallback, type ComponentRef } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  TextInput,
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Alert,
+  KeyboardAvoidingView,
   RefreshControl,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { ArrowUp, ChartLine, MessageCircle, SlidersHorizontal, Zap } from 'lucide-react-native';
 import { getDomains } from '@/services/domains';
 import {
   sendChatMessage,
@@ -26,25 +23,11 @@ import {
 } from '@/services/ai';
 import { DomainResponse } from '@/types/domain';
 import { DOMAIN_TYPES } from '@/constants/domains';
-
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-const COLORS = {
-  bg: '#0f172a',
-  card: '#1e293b',
-  border: '#334155',
-  primary: '#3b82f6',
-  primaryDim: '#1d4ed8',
-  success: '#22c55e',
-  warning: '#f59e0b',
-  error: '#ef4444',
-  text: '#f8fafc',
-  textSecondary: '#e2e8f0',
-  textMuted: '#94a3b8',
-  textDim: '#64748b',
-  userBubble: '#1d4ed8',
-  aiBubble: '#1e293b',
-} as const;
+import { AppText, GlassButton, GlassChip, GlassPanel, Screen, StateView, pinnedKeyboardBehavior, useKeyboardVisible } from '@/components/glass';
+import { DomainIcon } from '@/components/icons';
+import { PressScale, Rise } from '@/components/motion';
+import { colors, fonts, icon, layout, radii, space, touch, type } from '@/theme/tokens';
+import { friendlyError } from '@/services/errors';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -57,10 +40,6 @@ interface ChatMessage {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function getDomainIcon(domainType: string): string {
-  return DOMAIN_TYPES.find((d) => d.type === domainType)?.icon ?? '📌';
-}
 
 function getDomainLabel(domain: DomainResponse): string {
   return domain.customName || DOMAIN_TYPES.find((d) => d.type === domain.domainType)?.label || domain.domainType;
@@ -86,6 +65,8 @@ export default function AiScreen() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const keyboardVisible = useKeyboardVisible(); // UI only: composer spacing
+  const setupRef = useRef<ComponentRef<typeof ScrollView>>(null); // UI only: picker scroll
 
   // ─── Load Data ─────────────────────────────────────────────────────────────
 
@@ -133,7 +114,7 @@ export default function AiScreen() {
   const handleSend = useCallback(async () => {
     if (!inputText.trim() || !selectedDomainId || !chatMode || isSending) return;
     if (remaining <= 0) {
-      Alert.alert('Daily limit reached', "You've used all your AI questions for today. Come back tomorrow!");
+      Alert.alert('No questions left today', 'Your questions reset tomorrow.');
       return;
     }
 
@@ -171,7 +152,7 @@ export default function AiScreen() {
       const errorMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: err.response?.data?.message || 'Something went wrong. Please try again.',
+        content: friendlyError('ai:chat', err, 'Something went wrong. Try again.'),
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -195,8 +176,17 @@ export default function AiScreen() {
         })),
       );
     } catch (err: any) {
-      Alert.alert('Failed', err.response?.data?.message || 'Could not apply action');
+      Alert.alert('Could not apply', friendlyError('ai:apply', err, 'Try again in a moment.'));
     }
+  };
+
+  const dismissAction = (action: AiActionResponse) => {
+    setMessages((prev) =>
+      prev.map((m) => ({
+        ...m,
+        actions: m.actions?.filter((a) => a !== action),
+      })),
+    );
   };
 
   // ─── Reset chat when domain/mode changes ───────────────────────────────────
@@ -214,6 +204,11 @@ export default function AiScreen() {
     setConversationId(null);
   };
 
+  // UI only: once an area is picked the mode choices render below it; scroll so they are visible.
+  const scrollModesIntoView = () => {
+    if (selectedDomainId && !chatMode) setupRef.current?.scrollToEnd({ animated: true });
+  };
+
   // ─── Derived ───────────────────────────────────────────────────────────────
 
   const selectedDomain = domains.find((d) => d.id === selectedDomainId);
@@ -222,539 +217,429 @@ export default function AiScreen() {
   // ─── Loading ───────────────────────────────────────────────────────────────
 
   if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
-      </View>
-    );
+    return <StateView loading />;
   }
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
+  // The floating tab bar sits under the keyboard while typing, so only reserve its space when it is visible.
+  const barSpace = keyboardVisible ? 0 : layout.tabBarHeight + Math.max(insets.bottom, space.md);
+  const canSend = !!inputText.trim() && !isSending && remaining > 0;
+  const domainLabel = selectedDomain ? getDomainLabel(selectedDomain) : '';
+
   return (
-    <KeyboardAvoidingView
-      style={[styles.screen, { paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={0}
-    >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <Text style={styles.headerTitle}>AI Chat</Text>
-          <View style={styles.remainingBadge}>
-            <Ionicons name="chatbubble-outline" size={12} color={remaining > 0 ? COLORS.primary : COLORS.error} />
-            <Text style={[styles.remainingText, { color: remaining > 0 ? COLORS.primary : COLORS.error }]}>
-              {remaining} left
-            </Text>
+    <Screen>
+      <View style={[styles.fill, { paddingTop: insets.top + space.lg }]}>
+        {/* Header */}
+        <View style={styles.header}>
+          <View style={styles.headerText}>
+            <AppText variant="display">Ask</AppText>
+            <AppText tone="secondary" numberOfLines={1}>
+              {selectedDomain ? `About ${domainLabel}` : 'Pick an area to start.'}
+            </AppText>
+          </View>
+          <View style={styles.remaining}>
+            <MessageCircle size={14} color={remaining > 0 ? colors.textSecondary : colors.danger} strokeWidth={icon.stroke} />
+            <AppText variant="captionMedium" tone={remaining > 0 ? 'secondary' : 'danger'}>
+              {`${remaining} left`}
+            </AppText>
           </View>
         </View>
-        <Text style={styles.headerSubtext}>
-          {selectedDomain
-            ? `Talking about: ${getDomainLabel(selectedDomain)}`
-            : 'Select a domain to start'}
-        </Text>
-      </View>
 
-      {/* Domain Picker */}
-      {!chatReady && (
-        <ScrollView
-          style={styles.setupContainer}
-          contentContainerStyle={{ paddingBottom: 40 }}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />
-          }
-        >
-          {/* Step 1: Domain Selection */}
-          <Text style={styles.stepLabel}>1. Choose a domain</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillRow}>
-            {domains.map((domain) => {
-              const isSelected = domain.id === selectedDomainId;
-              return (
-                <TouchableOpacity
-                  key={domain.id}
-                  style={[styles.pill, isSelected && styles.pillActive]}
-                  onPress={() => selectDomain(domain.id)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.pillIcon}>{getDomainIcon(domain.domainType)}</Text>
-                  <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>
-                    {getDomainLabel(domain)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Step 2: Mode Selection */}
-          {selectedDomainId && (
-            <>
-              <Text style={styles.stepLabel}>2. What do you want to do?</Text>
-              <View style={styles.modeRow}>
-                <TouchableOpacity
-                  style={[styles.modeCard, chatMode === 'ADJUST_PLAN' && styles.modeCardActive]}
-                  onPress={() => selectMode('ADJUST_PLAN')}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="build-outline" size={24} color={chatMode === 'ADJUST_PLAN' ? COLORS.primary : COLORS.textMuted} />
-                  <Text style={[styles.modeTitle, chatMode === 'ADJUST_PLAN' && styles.modeTitleActive]}>
-                    Adjust Plan
-                  </Text>
-                  <Text style={styles.modeDesc}>Modify schedule, tasks, milestones</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modeCard, chatMode === 'DATA_QUERY' && styles.modeCardActive]}
-                  onPress={() => selectMode('DATA_QUERY')}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="analytics-outline" size={24} color={chatMode === 'DATA_QUERY' ? COLORS.primary : COLORS.textMuted} />
-                  <Text style={[styles.modeTitle, chatMode === 'DATA_QUERY' && styles.modeTitleActive]}>
-                    Ask About Data
-                  </Text>
-                  <Text style={styles.modeDesc}>Analyze trends, PRs, patterns</Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
-        </ScrollView>
-      )}
-
-      {/* Chat Area */}
-      {chatReady && (
-        <>
-          {/* Mode indicator + reset */}
-          <View style={styles.chatHeader}>
-            <View style={styles.chatModeTag}>
-              <Ionicons
-                name={chatMode === 'ADJUST_PLAN' ? 'build-outline' : 'analytics-outline'}
-                size={14}
-                color={COLORS.primary}
-              />
-              <Text style={styles.chatModeText}>
-                {chatMode === 'ADJUST_PLAN' ? 'Adjusting plan' : 'Asking about data'}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={() => { setChatMode(null); setMessages([]); setConversationId(null); }}>
-              <Text style={styles.resetText}>Change</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Messages */}
+        {/* Area + mode picker */}
+        {!chatReady && (
           <ScrollView
-            ref={scrollRef}
-            style={styles.messagesContainer}
-            contentContainerStyle={styles.messagesContent}
+            ref={setupRef}
+            style={styles.fill}
+            contentContainerStyle={[styles.setup, { paddingBottom: layout.tabBarClearance + insets.bottom }]}
             showsVerticalScrollIndicator={false}
-            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+            onContentSizeChange={scrollModesIntoView}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} />
+            }
           >
-            {messages.length === 0 && (
-              <View style={styles.emptyChat}>
-                <Ionicons name="chatbubbles-outline" size={40} color={COLORS.textDim} />
-                <Text style={styles.emptyChatText}>
-                  {chatMode === 'ADJUST_PLAN'
-                    ? `Ask me to adjust your ${getDomainLabel(selectedDomain!)} plan, schedule, or set new goals.`
-                    : `Ask me anything about your ${getDomainLabel(selectedDomain!)} progress, trends, or data.`}
-                </Text>
-                <Text style={styles.emptyChatHint}>
-                  Only questions about your {getDomainLabel(selectedDomain!)} data are allowed.
-                </Text>
-              </View>
-            )}
-
-            {messages.map((msg) => (
-              <View key={msg.id}>
-                <View
-                  style={[
-                    styles.bubble,
-                    msg.role === 'user' ? styles.userBubble : styles.aiBubble,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.bubbleText,
-                      msg.role === 'user' ? styles.userBubbleText : styles.aiBubbleText,
-                    ]}
-                  >
-                    {msg.content}
-                  </Text>
+            <Rise>
+              <AppText variant="heading" style={styles.stepLabel}>
+                Which area?
+              </AppText>
+              {domains.length === 0 ? (
+                <AppText tone="secondary">Add an area first, then ask about it here.</AppText>
+              ) : (
+                <View style={styles.chips}>
+                  {domains.map((domain) => {
+                    const isSelected = domain.id === selectedDomainId;
+                    return (
+                      <GlassChip
+                        key={domain.id}
+                        label={getDomainLabel(domain)}
+                        selected={isSelected}
+                        showCheck={false}
+                        onPress={() => selectDomain(domain.id)}
+                        leading={
+                          <DomainIcon
+                            type={domain.domainType}
+                            size={icon.small}
+                            color={isSelected ? colors.accent : colors.textSecondary}
+                          />
+                        }
+                      />
+                    );
+                  })}
                 </View>
+              )}
 
-                {/* Action Cards */}
-                {msg.actions && msg.actions.length > 0 && (
-                  <View style={styles.actionsContainer}>
-                    {msg.actions.map((action, idx) => (
-                      <View key={idx} style={styles.actionCard}>
-                        <View style={styles.actionHeader}>
-                          <Ionicons name="flash" size={14} color={COLORS.warning} />
-                          <Text style={styles.actionType}>{action.type.replace('_', ' ')}</Text>
-                        </View>
-                        <Text style={styles.actionDesc}>{action.description}</Text>
-                        <View style={styles.actionButtons}>
-                          <TouchableOpacity
-                            style={styles.applyButton}
-                            onPress={() => handleApplyAction(action)}
-                          >
-                            <Ionicons name="checkmark" size={14} color="#fff" />
-                            <Text style={styles.applyButtonText}>Apply</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.dismissButton}
-                            onPress={() => {
-                              setMessages((prev) =>
-                                prev.map((m) => ({
-                                  ...m,
-                                  actions: m.actions?.filter((a) => a !== action),
-                                })),
-                              );
-                            }}
-                          >
-                            <Text style={styles.dismissButtonText}>Dismiss</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ))}
+              {selectedDomainId && (
+                <>
+                  <AppText variant="heading" style={styles.stepLabel}>
+                    What do you want to do?
+                  </AppText>
+                  <View style={styles.modes}>
+                    <ModeCard
+                      title="Change the plan"
+                      body="Schedule, tasks, milestones"
+                      Icon={SlidersHorizontal}
+                      selected={chatMode === 'ADJUST_PLAN'}
+                      onPress={() => selectMode('ADJUST_PLAN')}
+                    />
+                    <ModeCard
+                      title="Ask about my data"
+                      body="Trends, records, patterns"
+                      Icon={ChartLine}
+                      selected={chatMode === 'DATA_QUERY'}
+                      onPress={() => selectMode('DATA_QUERY')}
+                    />
                   </View>
-                )}
-              </View>
-            ))}
-
-            {isSending && (
-              <View style={[styles.bubble, styles.aiBubble]}>
-                <ActivityIndicator size="small" color={COLORS.primary} />
-              </View>
-            )}
+                </>
+              )}
+            </Rise>
           </ScrollView>
+        )}
 
-          {/* Input */}
-          <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-            <TextInput
-              style={styles.input}
-              placeholder={remaining > 0 ? 'Ask about your data...' : 'Daily limit reached'}
-              placeholderTextColor={COLORS.textDim}
-              value={inputText}
-              onChangeText={setInputText}
-              multiline
-              maxLength={500}
-              editable={remaining > 0}
-              onSubmitEditing={handleSend}
-              blurOnSubmit={false}
-            />
-            <TouchableOpacity
-              style={[styles.sendButton, (!inputText.trim() || isSending || remaining <= 0) && styles.sendButtonDisabled]}
-              onPress={handleSend}
-              disabled={!inputText.trim() || isSending || remaining <= 0}
+        {/* Chat */}
+        {chatReady && (
+          <KeyboardAvoidingView style={styles.fill} behavior={pinnedKeyboardBehavior} keyboardVerticalOffset={0}>
+            <View style={styles.chatBar}>
+              <View style={styles.modeTag}>
+                {chatMode === 'ADJUST_PLAN' ? (
+                  <SlidersHorizontal size={14} color={colors.accent} strokeWidth={icon.stroke} />
+                ) : (
+                  <ChartLine size={14} color={colors.accent} strokeWidth={icon.stroke} />
+                )}
+                <AppText variant="captionMedium" tone="secondary">
+                  {chatMode === 'ADJUST_PLAN' ? 'Changing the plan' : 'Asking about data'}
+                </AppText>
+              </View>
+              <GlassButton
+                label="Change"
+                variant="text"
+                compact
+                onPress={() => {
+                  setChatMode(null);
+                  setMessages([]);
+                  setConversationId(null);
+                }}
+              />
+            </View>
+
+            <ScrollView
+              ref={scrollRef}
+              style={styles.fill}
+              contentContainerStyle={styles.messages}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
             >
-              <Ionicons name="send" size={18} color="#fff" />
-            </TouchableOpacity>
-          </View>
-        </>
-      )}
-    </KeyboardAvoidingView>
+              {messages.length === 0 && (
+                <View style={styles.emptyChat}>
+                  <AppText tone="secondary" center>
+                    {chatMode === 'ADJUST_PLAN'
+                      ? `Ask to change your ${domainLabel} plan or schedule, or to set a new goal.`
+                      : `Ask anything about your ${domainLabel} progress and trends.`}
+                  </AppText>
+                  <AppText variant="caption" tone="muted" center>
+                    {`Questions stay about your ${domainLabel} data.`}
+                  </AppText>
+                </View>
+              )}
+
+              {messages.map((msg) => (
+                <MessageItem key={msg.id} msg={msg} onApply={handleApplyAction} onDismiss={dismissAction} />
+              ))}
+
+              {isSending && (
+                <View style={[styles.bubble, styles.aiBubble, styles.typing]}>
+                  <ActivityIndicator size="small" color={colors.textSecondary} />
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Composer, sitting just above the floating tab bar */}
+            <View style={[styles.composerWrap, { paddingBottom: barSpace + space.sm }]}>
+              <View style={styles.composer}>
+                <TextInput
+                  style={styles.input}
+                  placeholder={remaining > 0 ? 'Ask a question' : 'No questions left today'}
+                  placeholderTextColor={colors.textMuted}
+                  selectionColor={colors.accent}
+                  value={inputText}
+                  onChangeText={setInputText}
+                  multiline
+                  maxLength={500}
+                  editable={remaining > 0}
+                  onSubmitEditing={handleSend}
+                  blurOnSubmit={false}
+                  accessibilityLabel="Message"
+                />
+                <PressScale
+                  onPress={handleSend}
+                  disabled={!canSend}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send"
+                  style={[styles.send, !canSend && styles.sendDisabled]}
+                >
+                  <ArrowUp size={icon.small} color={colors.primaryButtonText} strokeWidth={2} />
+                </PressScale>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        )}
+      </View>
+    </Screen>
   );
 }
+
+// ─── Mode card ───────────────────────────────────────────────────────────────
+
+function ModeCard({
+  title,
+  body,
+  Icon,
+  selected,
+  onPress,
+}: {
+  title: string;
+  body: string;
+  Icon: typeof ChartLine;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <PressScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={title}
+      style={styles.modeFlex}
+    >
+      <GlassPanel radius={radii.tile} style={[styles.mode, selected && styles.modeSelected]}>
+        <Icon size={icon.row} color={selected ? colors.accent : colors.textSecondary} strokeWidth={icon.stroke} />
+        <View style={styles.modeText}>
+          <AppText variant="rowMedium">{title}</AppText>
+          <AppText variant="caption" tone="secondary">
+            {body}
+          </AppText>
+        </View>
+      </GlassPanel>
+    </PressScale>
+  );
+}
+
+// ─── Message + proposed actions ──────────────────────────────────────────────
+
+const MessageItem = memo(function MessageItem({
+  msg,
+  onApply,
+  onDismiss,
+}: {
+  msg: ChatMessage;
+  onApply: (action: AiActionResponse) => void;
+  onDismiss: (action: AiActionResponse) => void;
+}) {
+  const isUser = msg.role === 'user';
+  return (
+    <View>
+      <View style={[styles.bubble, isUser ? styles.userBubble : styles.aiBubble]}>
+        <AppText tone={isUser ? 'onAccent' : 'primary'}>{msg.content}</AppText>
+      </View>
+
+      {msg.actions && msg.actions.length > 0 && (
+        <View style={styles.actions}>
+          {msg.actions.map((action, idx) => (
+            <GlassPanel key={idx} strong style={styles.action}>
+              <View style={styles.actionHead}>
+                <Zap size={14} color={colors.accent} strokeWidth={icon.stroke} />
+                <AppText variant="captionMedium" tone="secondary">
+                  {action.type.replace('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}
+                </AppText>
+              </View>
+              <AppText>{action.description}</AppText>
+              <View style={styles.actionButtons}>
+                <GlassButton label="Apply" compact onPress={() => onApply(action)} />
+                <GlassButton label="Dismiss" variant="text" compact onPress={() => onDismiss(action)} />
+              </View>
+            </GlassPanel>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+});
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  fill: { flex: 1 },
   header: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: space.md,
+    paddingHorizontal: space.gutter,
+    paddingBottom: space.lg,
   },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  remainingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.card,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  remainingText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  headerSubtext: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-    marginTop: 4,
-  },
-
-  // ─── Setup (Domain + Mode) ─────────────────────────────────────
-  setupContainer: {
+  headerText: {
     flex: 1,
-    padding: 16,
+    gap: space.xs,
+  },
+  remaining: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.md,
+    minHeight: 32,
+    borderRadius: radii.round,
+    backgroundColor: colors.glassFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
+  },
+  setup: {
+    paddingHorizontal: space.gutter,
   },
   stepLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 12,
-    marginTop: 8,
+    marginTop: space.lg,
+    marginBottom: space.md,
   },
-  pillRow: {
-    flexGrow: 0,
-    marginBottom: 20,
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
   },
-  pill: {
+  modes: {
+    gap: space.md,
+  },
+  modeFlex: {
+    alignSelf: 'stretch',
+  },
+  mode: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginRight: 8,
+    gap: space.lg,
   },
-  pillActive: {
-    backgroundColor: COLORS.primary + '20',
-    borderColor: COLORS.primary,
-  },
-  pillIcon: {
-    fontSize: 16,
-    marginRight: 6,
-  },
-  pillText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-  },
-  pillTextActive: {
-    color: COLORS.primary,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  modeCard: {
+  modeText: {
     flex: 1,
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
-    alignItems: 'center',
-    gap: 8,
+    gap: 2,
   },
-  modeCardActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primary + '10',
+  modeSelected: {
+    backgroundColor: colors.glassSelected,
+    borderColor: colors.glassTopEdge,
   },
-  modeTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textMuted,
-  },
-  modeTitleActive: {
-    color: COLORS.primary,
-  },
-  modeDesc: {
-    fontSize: 11,
-    color: COLORS.textDim,
-    textAlign: 'center',
-  },
-
-  // ─── Chat Header ──────────────────────────────────────────────
-  chatHeader: {
+  chatBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingHorizontal: space.gutter,
+    paddingBottom: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.hairline,
   },
-  chatModeTag: {
+  modeTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.primary + '15',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
+    gap: space.sm,
   },
-  chatModeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.primary,
-  },
-  resetText: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-    fontWeight: '600',
-  },
-
-  // ─── Messages ──────────────────────────────────────────────────
-  messagesContainer: {
-    flex: 1,
-  },
-  messagesContent: {
-    padding: 16,
-    gap: 12,
+  messages: {
+    paddingHorizontal: space.gutter,
+    paddingVertical: space.lg,
+    gap: space.md,
   },
   emptyChat: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 60,
-    gap: 12,
-  },
-  emptyChatText: {
-    fontSize: 14,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    paddingHorizontal: 24,
-  },
-  emptyChatHint: {
-    fontSize: 12,
-    color: COLORS.textDim,
-    textAlign: 'center',
-    fontStyle: 'italic',
+    marginTop: space.huge,
+    gap: space.sm,
+    paddingHorizontal: space.lg,
   },
   bubble: {
-    maxWidth: '85%',
-    padding: 12,
-    borderRadius: 16,
+    maxWidth: '86%',
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    borderRadius: radii.tile,
   },
   userBubble: {
     alignSelf: 'flex-end',
-    backgroundColor: COLORS.userBubble,
-    borderBottomRightRadius: 4,
+    backgroundColor: colors.primaryButtonBg,
+    borderBottomRightRadius: space.sm,
   },
   aiBubble: {
     alignSelf: 'flex-start',
-    backgroundColor: COLORS.aiBubble,
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    backgroundColor: colors.glassFillStrong,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.glassBorder,
+    borderBottomLeftRadius: space.sm,
   },
-  bubbleText: {
-    fontSize: 14,
-    lineHeight: 20,
+  typing: {
+    paddingHorizontal: space.xl,
   },
-  userBubbleText: {
-    color: '#ffffff',
+  actions: {
+    marginTop: space.sm,
+    gap: space.sm,
   },
-  aiBubbleText: {
-    color: COLORS.textSecondary,
+  action: {
+    gap: space.sm,
   },
-
-  // ─── Action Cards ──────────────────────────────────────────────
-  actionsContainer: {
-    alignSelf: 'flex-start',
-    maxWidth: '85%',
-    gap: 8,
-    marginTop: 4,
-  },
-  actionCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.warning + '40',
-    padding: 12,
-  },
-  actionHeader: {
+  actionHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  },
-  actionType: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.warning,
-    textTransform: 'uppercase',
-  },
-  actionDesc: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginBottom: 10,
+    gap: space.sm,
   },
   actionButtons: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  applyButton: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.success,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
+    gap: space.sm,
+    marginTop: space.xs,
   },
-  applyButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#fff',
+  composerWrap: {
+    paddingHorizontal: space.lg,
+    paddingTop: space.sm,
   },
-  dismissButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  dismissButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textMuted,
-  },
-
-  // ─── Input ─────────────────────────────────────────────────────
-  inputContainer: {
+  composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    gap: 8,
+    gap: space.sm,
+    paddingLeft: space.lg,
+    paddingRight: space.xs + 2,
+    paddingVertical: space.xs + 2,
+    borderRadius: radii.button,
+    backgroundColor: colors.glassFillStrong,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderTopColor: colors.glassTopEdge,
   },
   input: {
     flex: 1,
-    backgroundColor: COLORS.card,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: COLORS.text,
-    maxHeight: 100,
+    ...type.body,
+    fontFamily: fonts.regular,
+    color: colors.text,
+    maxHeight: 120,
+    paddingTop: space.sm + 2,
+    paddingBottom: space.sm + 2,
   },
-  sendButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.primary,
-    justifyContent: 'center',
+  send: {
+    width: touch.min - 4,
+    height: touch.min - 4,
+    borderRadius: radii.round,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primaryButtonBg,
   },
-  sendButtonDisabled: {
-    opacity: 0.4,
+  sendDisabled: {
+    opacity: 0.35,
   },
 });

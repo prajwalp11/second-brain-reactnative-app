@@ -1,32 +1,55 @@
-import { useState, useCallback, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
-  Alert,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
+import { CirclePlay, Flame, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react-native';
 import { getDashboard } from '@/services/dashboard';
 import { getProfile } from '@/services/user';
 import { deleteTask, sendVideoFeedback } from '@/services/tasks';
 import { hasVotedForTask, markVotedForTask } from '@/services/videoFeedbackStore';
 import {
-  DashboardResponse,
-  TaskResponse,
-  StreakResponse,
-  WeeklyStatResponse,
   AiNudgeResponse,
+  DashboardResponse,
+  StreakResponse,
+  TaskResponse,
+  WeeklyStatResponse,
 } from '@/types/dashboard';
+import { AppText, GlassButton, GlassPanel, SectionHeader, StateView, TabScreen } from '@/components/glass';
+import { PressScale, Rise } from '@/components/motion';
+import { colors, icon, radii, space, touch } from '@/theme/tokens';
+
+/** Local YYYY-MM-DD, matching how task due dates are compared. */
+const localToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * Read the calendar day from a server date ('YYYY-MM-DD' or a LocalDateTime 'YYYY-MM-DDTHH:mm:ss...')
+ * as that day in local time. Plain new Date('YYYY-MM-DD') would read it as UTC midnight.
+ */
+const parseLocalDay = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`);
+
+interface DomainGroup {
+  key: string;
+  name?: string;
+  tasks: TaskResponse[];
+}
+
+/** Group tasks by area, keeping the order in which each area first appears (so date order holds). */
+function groupByDomain(tasks: TaskResponse[], nameFor: (t: TaskResponse) => string | undefined): DomainGroup[] {
+  const groups = new Map<string, DomainGroup>();
+  for (const task of tasks) {
+    const key = task.domainId ?? 'none';
+    if (!groups.has(key)) groups.set(key, { key, name: nameFor(task), tasks: [] });
+    groups.get(key)!.tasks.push(task);
+  }
+  return [...groups.values()];
+}
+
+const formatNumber = (n: number) => (n % 1 === 0 ? n.toString() : n.toFixed(1));
 
 export default function HomeScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -35,7 +58,8 @@ export default function HomeScreen() {
   const [upcomingExpanded, setUpcomingExpanded] = useState<boolean | null>(null);
   const [firstName, setFirstName] = useState('');
 
-  const loadDashboard = async () => {
+  // Stable identity (uses only state setters) so memoized rows below don't re-render needlessly.
+  const loadDashboard = useCallback(async () => {
     try {
       const [data, profile] = await Promise.all([getDashboard(), getProfile()]);
       setDashboard(data);
@@ -46,7 +70,7 @@ export default function HomeScreen() {
       setIsLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -59,173 +83,214 @@ export default function HomeScreen() {
     loadDashboard();
   }, []);
 
-  if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
-      </View>
+  // Derived lists, recomputed only when the data changes (not on every expand/collapse).
+  const weeklyByDomain = useMemo(
+    () =>
+      Object.entries(
+        (dashboard?.weeklyStats ?? []).reduce((acc, stat) => {
+          const name = stat.domainName;
+          if (!acc[name]) acc[name] = [];
+          acc[name].push(stat);
+          return acc;
+        }, {} as Record<string, WeeklyStatResponse[]>),
+      ),
+    [dashboard],
+  );
+  const upcoming = useMemo(() => {
+    const today = localToday();
+    return [...(dashboard?.upcomingTasks ?? []).filter((t) => (t.dueDate || '') !== today)].sort((a, b) =>
+      (a.dueDate || '').localeCompare(b.dueDate || ''),
     );
+  }, [dashboard]);
+
+  if (isLoading) {
+    return <StateView loading />;
   }
 
   if (!dashboard) {
-    return (
-      <View style={styles.loadingContainer}>
-        <Text style={styles.errorText}>Could not load dashboard</Text>
-        <TouchableOpacity style={styles.retryButton} onPress={loadDashboard}>
-          <Text style={styles.retryText}>Retry</Text>
-        </TouchableOpacity>
-      </View>
-    );
+    return <StateView message="We could not load your day. Check your connection." actionLabel="Try again" onAction={loadDashboard} />;
   }
 
   const streaks = Object.values(dashboard.streaks);
-  const todayDate = new Date(dashboard.date).toLocaleDateString('en-US', {
+  const targeted = dashboard.weeklyStats.filter((s) => s.target);
+  const todayDate = parseLocalDay(dashboard.date).toLocaleDateString('en-US', {
     weekday: 'long',
     day: 'numeric',
-    month: 'short',
+    month: 'long',
   });
+  const plannedCount = dashboard.todayFocus.length;
+  const upcomingOpen = upcomingExpanded ?? dashboard.todayFocus.length === 0;
+  const domainNameFor = (task: TaskResponse) => (task.domainId ? dashboard.streaks[task.domainId]?.domainName : undefined);
 
   return (
-    <View style={styles.container}>
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />}
-      >
-        {/* Greeting header */}
+    <TabScreen refreshing={refreshing} onRefresh={onRefresh}>
+      <Rise>
+        {/* Greeting */}
         <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>{dashboard.greeting}</Text>
-            <Text style={styles.dateText}>
-              {todayDate} · {dashboard.todayFocus.length} things planned
-            </Text>
+          <View style={styles.headerText}>
+            <AppText variant="display">{dashboard.greeting}</AppText>
+            <AppText tone="secondary">
+              {plannedCount === 0 ? todayDate : `${todayDate}. ${plannedCount} planned today.`}
+            </AppText>
           </View>
-          <TouchableOpacity onPress={() => router.push('/settings')} style={styles.settingsButton}>
-            <Text style={styles.avatarInitial}>
-              {firstName ? firstName.charAt(0).toUpperCase() : '?'}
-            </Text>
-          </TouchableOpacity>
+          <PressScale
+            onPress={() => router.push('/settings')}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            style={styles.avatar}
+          >
+            <AppText variant="bodyMedium">{firstName ? firstName.charAt(0).toUpperCase() : '?'}</AppText>
+          </PressScale>
         </View>
 
-        {/* Today's focus — always show, even if empty */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Today's focus</Text>
+        {/* Today: the one hero panel */}
+        <GlassPanel strong padded={false} style={styles.today}>
+          <View style={styles.todayHead}>
+            <AppText variant="heading">Today</AppText>
+          </View>
           {dashboard.todayFocus.length > 0 ? (
-            dashboard.todayFocus.map((task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                domainName={task.domainId ? dashboard.streaks[task.domainId]?.domainName : undefined}
-                onUpdate={loadDashboard}
-              />
-            ))
+            <GroupedTasks tasks={dashboard.todayFocus} nameFor={domainNameFor} onUpdate={loadDashboard} showDate={false} />
           ) : (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>No tasks for today. Enjoy your rest! 🎉</Text>
-            </View>
+            <AppText tone="secondary" style={styles.todayEmpty}>
+              Nothing planned today. Rest is part of the plan.
+            </AppText>
           )}
-        </View>
+        </GlassPanel>
 
-        {/* Streaks — evenly spread */}
+        {/* Streaks */}
         {streaks.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Streaks</Text>
-            <View style={styles.streakGrid}>
-              {streaks.map((streak) => (
-                <StreakCard key={streak.domainId} streak={streak} />
-              ))}
-            </View>
-          </View>
-        )}
-
-        {/* AI Nudge */}
-        {dashboard.aiNudge && <NudgeCard nudge={dashboard.aiNudge} />}
-
-        {/* Weekly stats — collapsible */}
-        {dashboard.weeklyStats.length > 0 && (
-          <View style={styles.section}>
-            <TouchableOpacity
-              style={styles.collapsibleHeader}
-              onPress={() => setWeeklyExpanded(!weeklyExpanded)}
-            >
-              <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>Weekly snapshot</Text>
-              <Ionicons
-                name={weeklyExpanded ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color="#64748b"
-              />
-            </TouchableOpacity>
-            {weeklyExpanded && Object.entries(
-              dashboard.weeklyStats.reduce((acc, stat) => {
-                const name = stat.domainName;
-                if (!acc[name]) acc[name] = [];
-                acc[name].push(stat);
-                return acc;
-              }, {} as Record<string, WeeklyStatResponse[]>)
-            ).map(([domainName, stats]) => (
-              <View key={domainName} style={styles.domainStatsGroup}>
-                <Text style={styles.domainGroupLabel}>{domainName}</Text>
-                <View style={styles.statsGrid}>
-                  {stats.map((stat, index) => (
-                    <StatCard key={index} stat={stat} />
-                  ))}
-                </View>
-              </View>
+          <View style={styles.tiles}>
+            {streaks.map((streak) => (
+              <StreakTile key={streak.domainId} streak={streak} />
             ))}
           </View>
         )}
 
-        {/* Progress bars — weekly stats with targets */}
-        {dashboard.weeklyStats.filter((s) => s.target).length > 0 && (
+        {/* AI nudge */}
+        {dashboard.aiNudge && <NudgePanel nudge={dashboard.aiNudge} />}
+
+        {/* Weekly snapshot (collapsible) */}
+        {dashboard.weeklyStats.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>This week vs target</Text>
-            {dashboard.weeklyStats
-              .filter((s) => s.target)
-              .map((stat, index) => (
-                <ProgressBar key={index} stat={stat} />
-              ))}
+            <SectionHeader
+              title="This week"
+              expanded={weeklyExpanded}
+              onToggle={() => setWeeklyExpanded(!weeklyExpanded)}
+            />
+            {weeklyExpanded && (
+              <GlassPanel padded={false}>
+                {weeklyByDomain.map(([domainName, stats], gi) => (
+                  <View key={domainName} style={[styles.weekGroup, gi > 0 && styles.divider]}>
+                    <View style={styles.weekHead}>
+                      <View style={styles.groupDot} />
+                      <AppText variant="captionMedium" tone="secondary" numberOfLines={1}>
+                        {domainName}
+                      </AppText>
+                    </View>
+                    {stats.map((stat, index) => (
+                      <StatLine key={index} stat={stat} />
+                    ))}
+                  </View>
+                ))}
+              </GlassPanel>
+            )}
           </View>
         )}
 
-        {/* Tasks — upcoming (not due today), collapsible.
-            Auto-expanded only when there's nothing due today. */}
-        {(() => {
-          const now = new Date();
-          const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-          const upcoming = (dashboard.upcomingTasks ?? []).filter((t) => (t.dueDate || '') !== today);
-          if (upcoming.length === 0) return null;
-          const expanded = upcomingExpanded ?? (dashboard.todayFocus.length === 0);
-          return (
-            <View style={styles.section}>
-              <TouchableOpacity
-                style={styles.collapsibleHeader}
-                onPress={() => setUpcomingExpanded(!expanded)}
-              >
-                <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>Upcoming ({upcoming.length})</Text>
-                <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color="#64748b" />
-              </TouchableOpacity>
-              {expanded && [...upcoming]
-                .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))
-                .map((task) => (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    domainName={task.domainId ? dashboard.streaks[task.domainId]?.domainName : undefined}
-                    onUpdate={loadDashboard}
-                  />
-                ))}
-            </View>
-          );
-        })()}
+        {/* Progress against weekly targets */}
+        {targeted.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title="Against your targets" />
+            {targeted.map((stat, index) => (
+              <TargetBar key={index} stat={stat} />
+            ))}
+          </View>
+        )}
 
-      </ScrollView>
-    </View>
+        {/* Upcoming tasks (not due today). Auto-expanded only when there's nothing due today. */}
+        {upcoming.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader
+              title={`Coming up (${upcoming.length})`}
+              expanded={upcomingOpen}
+              onToggle={() => setUpcomingExpanded(!upcomingOpen)}
+            />
+            {upcomingOpen && (
+              <GlassPanel padded={false}>
+                <GroupedTasks tasks={upcoming} nameFor={domainNameFor} onUpdate={loadDashboard} showDate />
+              </GlassPanel>
+            )}
+          </View>
+        )}
+      </Rise>
+    </TabScreen>
   );
 }
 
 // --- Sub-components ---
 
-function TaskCard({ task, domainName, onUpdate }: { task: TaskResponse; domainName?: string; onUpdate: () => void }) {
+/**
+ * Task rows for a panel. With more than one area, rows are grouped under a small area header so
+ * areas read apart at a glance; with a single area the name stays in each row's caption.
+ */
+function GroupedTasks({
+  tasks,
+  nameFor,
+  onUpdate,
+  showDate,
+}: {
+  tasks: TaskResponse[];
+  nameFor: (t: TaskResponse) => string | undefined;
+  onUpdate: () => void;
+  showDate: boolean;
+}) {
+  const groups = groupByDomain(tasks, nameFor);
+  const grouped = groups.length > 1;
+  return (
+    <>
+      {groups.map((group, gi) => (
+        <View key={group.key}>
+          {grouped && (
+            <View style={[styles.groupHead, gi > 0 && styles.divider]}>
+              <View style={styles.groupDot} />
+              <AppText variant="captionMedium" tone="secondary" numberOfLines={1}>
+                {group.name ?? 'Other'}
+              </AppText>
+            </View>
+          )}
+          {group.tasks.map((task, i) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              domainName={grouped ? undefined : group.name}
+              showDate={showDate}
+              onUpdate={onUpdate}
+              divider={grouped ? i > 0 : gi > 0 || i > 0}
+              inset={grouped}
+            />
+          ))}
+        </View>
+      ))}
+    </>
+  );
+}
+
+const TaskRow = memo(function TaskRow({
+  task,
+  domainName,
+  showDate = true,
+  onUpdate,
+  divider,
+  inset,
+}: {
+  task: TaskResponse;
+  domainName?: string;
+  showDate?: boolean;
+  onUpdate: () => void;
+  divider?: boolean;
+  /** Indented under an area header. */
+  inset?: boolean;
+}) {
   const router = useRouter();
   const [isFlipped, setIsFlipped] = useState(false);
   const [isActioning, setIsActioning] = useState(false);
@@ -244,49 +309,38 @@ function TaskCard({ task, domainName, onUpdate }: { task: TaskResponse; domainNa
   }, [task.id]);
 
   // Determine display status based on due date
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = localToday();
   const dueDate = task.dueDate || '';
-  let displayStatus: string;
-  let statusColors: { bg: string; text: string };
-
+  let status: { label: string; tone: 'success' | 'warning' | 'secondary' | 'accent' };
   if (task.status === 'DONE') {
-    displayStatus = 'Done';
-    statusColors = { bg: '#d1fae5', text: '#065f46' };
+    status = { label: 'Done', tone: 'success' };
   } else if (dueDate < today) {
-    displayStatus = 'Pending';
-    statusColors = { bg: '#fef3c7', text: '#92400e' };
+    status = { label: 'Overdue', tone: 'warning' };
   } else if (dueDate === today) {
-    displayStatus = 'Todo';
-    statusColors = { bg: '#dbeafe', text: '#1e40af' };
+    status = { label: 'Today', tone: 'accent' };
   } else {
-    displayStatus = 'Upcoming';
-    statusColors = { bg: '#e0e7ff', text: '#3730a3' };
+    status = { label: 'Upcoming', tone: 'secondary' };
   }
 
   const handleRemove = () => {
-    Alert.alert(
-      'Delete task?',
-      'This will permanently remove the task.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setIsActioning(true);
-            try {
-              await deleteTask(task.id);
-              onUpdate();
-            } catch (error) {
-              console.log('Failed to remove task:', error);
-            } finally {
-              setIsActioning(false);
-            }
-          },
+    Alert.alert('Delete this task?', 'It will be removed for good.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setIsActioning(true);
+          try {
+            await deleteTask(task.id);
+            onUpdate();
+          } catch (error) {
+            console.log('Failed to remove task:', error);
+          } finally {
+            setIsActioning(false);
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
   const handleLog = () => {
@@ -299,509 +353,334 @@ function TaskCard({ task, domainName, onUpdate }: { task: TaskResponse; domainNa
   const isPending = task.status === 'TODO' || task.status === 'IN_PROGRESS';
 
   if (isFlipped && isPending) {
-    // Back of card — action buttons only
+    // Actions for this task
     return (
-      <TouchableOpacity
-        style={styles.taskCardBack}
-        onPress={() => setIsFlipped(false)}
-        activeOpacity={0.9}
-      >
-        <TouchableOpacity
-          style={styles.taskBackButton}
-          onPress={handleLog}
-        >
-          <Text style={styles.taskBackButtonText}>Log</Text>
-        </TouchableOpacity>
-        <View style={styles.taskBackDivider} />
-        <TouchableOpacity
-          style={styles.taskBackButton}
-          onPress={handleRemove}
-          disabled={isActioning}
-        >
-          <Text style={[styles.taskBackButtonText, { color: '#ef4444' }]}>Delete</Text>
-        </TouchableOpacity>
-        <View style={styles.taskBackDivider} />
-        <TouchableOpacity
-          style={styles.taskBackButton}
-          onPress={() => setIsFlipped(false)}
-        >
-          <Text style={[styles.taskBackButtonText, { color: '#64748b' }]}>Back</Text>
-        </TouchableOpacity>
-      </TouchableOpacity>
+      <View style={[styles.row, inset && styles.rowInset, divider && styles.divider]}>
+        <View style={styles.actions}>
+          <GlassButton label="Log session" compact onPress={handleLog} style={styles.actionMain} />
+          <GlassButton label="Delete" variant="danger" compact onPress={handleRemove} disabled={isActioning} />
+          <GlassButton label="Back" variant="text" compact onPress={() => setIsFlipped(false)} />
+        </View>
+      </View>
     );
   }
 
-  // Front of card
   return (
-    <TouchableOpacity
-      style={styles.taskCard}
+    <PressScale
       onPress={() => isPending && setIsFlipped(true)}
-      activeOpacity={isPending ? 0.7 : 1}
+      disabled={!isPending}
+      haptic={isPending}
+      accessibilityRole="button"
+      accessibilityLabel={`${task.title}. ${status.label}`}
+      accessibilityHint={isPending ? 'Shows log and delete' : undefined}
+      style={[styles.row, inset && styles.rowInset, divider && styles.divider]}
     >
-      <View style={styles.taskContent}>
-        <Text style={styles.taskTitle}>{task.title}</Text>
-        <View style={styles.taskMeta}>
-          {domainName && <Text style={styles.taskDomain}>{domainName}</Text>}
-          {task.dueDate && (
-            <Text style={styles.taskDue}>{new Date(task.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Text>
+      <View style={styles.rowTop}>
+        <View style={styles.rowText}>
+          <AppText variant="row" numberOfLines={2}>
+            {task.title}
+          </AppText>
+          <AppText variant="caption" tone="secondary">
+            {[domainName, showDate && task.dueDate && parseLocalDay(task.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })]
+              .filter(Boolean)
+              .join(', ')}
+          </AppText>
+        </View>
+        <AppText variant="captionMedium" tone={status.tone}>
+          {status.label}
+        </AppText>
+      </View>
+
+      {task.linkedResourceUrl && (
+        <PressScale
+          onPress={() => WebBrowser.openBrowserAsync(task.linkedResourceUrl!)}
+          accessibilityRole="link"
+          accessibilityLabel={task.linkedResourceTitle || 'Watch video'}
+          style={styles.video}
+        >
+          <CirclePlay size={icon.small} color={colors.accent} strokeWidth={icon.stroke} />
+          <AppText variant="caption" tone="secondary" numberOfLines={1} style={styles.videoText}>
+            {task.linkedResourceTitle || 'Watch video'}
+          </AppText>
+        </PressScale>
+      )}
+
+      {/* "Was this video helpful?" — only for a real video (not a search-link fallback). */}
+      {task.linkedResourceUrl?.includes('/watch') && (
+        <View style={styles.feedback}>
+          {videoVote === null ? (
+            <>
+              <AppText variant="caption" tone="muted">
+                Was the video helpful?
+              </AppText>
+              <PressScale
+                onPress={() => {
+                  setVideoVote(true);
+                  markVotedForTask(task.id);
+                  sendVideoFeedback(task.id, true).catch(() => {});
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Helpful"
+                hitSlop={8}
+                style={styles.vote}
+              >
+                <ThumbsUp size={icon.small - 2} color={colors.textSecondary} strokeWidth={icon.stroke} />
+              </PressScale>
+              <PressScale
+                onPress={() => {
+                  setVideoVote(false);
+                  markVotedForTask(task.id);
+                  sendVideoFeedback(task.id, false).catch(() => {});
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Not helpful"
+                hitSlop={8}
+                style={styles.vote}
+              >
+                <ThumbsDown size={icon.small - 2} color={colors.textSecondary} strokeWidth={icon.stroke} />
+              </PressScale>
+            </>
+          ) : (
+            <AppText variant="caption" tone="muted">
+              Thanks, noted.
+            </AppText>
           )}
         </View>
-        {task.linkedResourceUrl && (
-          <TouchableOpacity
-            style={styles.taskResourceLink}
-            onPress={(e) => {
-              e.stopPropagation?.();
-              WebBrowser.openBrowserAsync(task.linkedResourceUrl!);
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="play-circle" size={16} color="#3b82f6" />
-            <Text style={styles.taskResourceText} numberOfLines={1}>
-              {task.linkedResourceTitle || 'Watch Resource'}
-            </Text>
-          </TouchableOpacity>
-        )}
-        {/* "Was this video helpful?" — only for a real video (not a search-link fallback). */}
-        {task.linkedResourceUrl?.includes('/watch') && (
-          <View style={styles.videoFeedbackRow}>
-            {videoVote === null ? (
-              <>
-                <Text style={styles.videoFeedbackLabel}>Was this helpful?</Text>
-                <TouchableOpacity
-                  style={styles.videoVoteButton}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  activeOpacity={0.6}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    setVideoVote(true);
-                    markVotedForTask(task.id);
-                    sendVideoFeedback(task.id, true).catch(() => {});
-                  }}
-                >
-                  <Ionicons name="thumbs-up-outline" size={16} color="#3b82f6" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.videoVoteButton}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  activeOpacity={0.6}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    setVideoVote(false);
-                    markVotedForTask(task.id);
-                    sendVideoFeedback(task.id, false).catch(() => {});
-                  }}
-                >
-                  <Ionicons name="thumbs-down-outline" size={16} color="#94a3b8" />
-                </TouchableOpacity>
-              </>
-            ) : (
-              <Text style={styles.videoFeedbackThanks}>Thanks for the feedback</Text>
-            )}
-          </View>
-        )}
+      )}
+    </PressScale>
+  );
+});
+
+const StreakTile = memo(function StreakTile({ streak }: { streak: StreakResponse }) {
+  return (
+    <GlassPanel radius={radii.tile} style={styles.tile}>
+      <View style={styles.tileHead}>
+        <Flame size={icon.small} color={colors.accent} strokeWidth={icon.stroke} />
+        <AppText variant="captionMedium" tone="secondary" numberOfLines={1} style={styles.flex}>
+          {streak.domainName}
+        </AppText>
       </View>
-      <View style={[styles.statusPill, { backgroundColor: statusColors.bg }]}>
-        <Text style={[styles.statusText, { color: statusColors.text }]}>
-          {displayStatus}
-        </Text>
+      <View style={styles.tileValue}>
+        <AppText variant="metric">{streak.currentStreak}</AppText>
+        <AppText variant="caption" tone="secondary">
+          day streak
+        </AppText>
       </View>
-    </TouchableOpacity>
+      <AppText variant="micro" tone="muted">{`Best ${streak.longestStreak}`}</AppText>
+    </GlassPanel>
+  );
+});
+
+function NudgePanel({ nudge }: { nudge: AiNudgeResponse }) {
+  return (
+    <GlassPanel style={styles.section}>
+      <View style={styles.nudgeHead}>
+        <Sparkles size={icon.small} color={colors.accent} strokeWidth={icon.stroke} />
+        <AppText variant="captionMedium" tone="secondary">
+          A thought for today
+        </AppText>
+      </View>
+      <AppText>{nudge.message}</AppText>
+    </GlassPanel>
   );
 }
 
-function StreakCard({ streak }: { streak: StreakResponse }) {
+const StatLine = memo(function StatLine({ stat }: { stat: WeeklyStatResponse }) {
   return (
-    <View style={styles.streakCard}>
-      <Ionicons name="flame" size={20} color="#f97316" />
-      <Text style={styles.streakCount}>{streak.currentStreak}d</Text>
-      <Text style={styles.streakName}>{streak.domainName}</Text>
+    <View style={styles.statLine}>
+      <AppText tone="secondary" style={styles.statLabel} numberOfLines={1}>
+        {stat.label}
+      </AppText>
+      <AppText variant="bodyMedium">{`${formatNumber(stat.value)} ${stat.unit}`.trim()}</AppText>
     </View>
   );
-}
+});
 
-function NudgeCard({ nudge }: { nudge: AiNudgeResponse }) {
-  return (
-    <View style={styles.nudgeCard}>
-      <View style={styles.nudgeHeader}>
-        <Ionicons name="sparkles" size={16} color="#a78bfa" />
-        <Text style={styles.nudgeLabel}>AI nudge</Text>
-      </View>
-      <Text style={styles.nudgeMessage}>{nudge.message}</Text>
-    </View>
-  );
-}
-
-function StatCard({ stat }: { stat: WeeklyStatResponse }) {
-  const displayValue = stat.value % 1 === 0 ? stat.value.toString() : stat.value.toFixed(1);
-
-  return (
-    <View style={styles.statCard}>
-      <Text style={styles.statLabel}>{stat.label}</Text>
-      <Text style={styles.statValue}>
-        {displayValue}
-        <Text style={styles.statUnit}> {stat.unit}</Text>
-      </Text>
-    </View>
-  );
-}
-
-function ProgressBar({ stat }: { stat: WeeklyStatResponse }) {
+const TargetBar = memo(function TargetBar({ stat }: { stat: WeeklyStatResponse }) {
   const progress = stat.target ? Math.min(stat.value / stat.target, 1) : 0;
-  const displayValue = stat.value % 1 === 0 ? stat.value.toString() : stat.value.toFixed(1);
-  const displayTarget = stat.target ? (stat.target % 1 === 0 ? stat.target.toString() : stat.target.toFixed(1)) : '';
+  const displayTarget = stat.target ? formatNumber(stat.target) : '';
 
   return (
-    <View style={styles.progressItem}>
-      <View style={styles.progressHeader}>
-        <Text style={styles.progressLabel}>{stat.domainName} {stat.label.toLowerCase()}</Text>
-        <Text style={styles.progressValue}>
-          {displayValue}{stat.unit} / {displayTarget}{stat.unit}
-        </Text>
+    <View style={styles.target}>
+      <View style={styles.statLine}>
+        <AppText tone="secondary" style={styles.statLabel} numberOfLines={1}>
+          {`${stat.domainName}, ${stat.label.toLowerCase()}`}
+        </AppText>
+        <AppText variant="captionMedium">{`${formatNumber(stat.value)} / ${displayTarget} ${stat.unit}`.trim()}</AppText>
       </View>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${progress * 100}%` }]} />
       </View>
     </View>
   );
-}
+});
 
 // --- Styles ---
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  content: {
-    paddingHorizontal: 20,
-    paddingBottom: 100,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  errorText: {
-    color: '#94a3b8',
-    fontSize: 16,
-    marginBottom: 12,
-  },
-  retryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    backgroundColor: '#1e293b',
-    borderRadius: 8,
-  },
-  retryText: {
-    color: '#3b82f6',
-    fontWeight: '600',
-  },
-
-  // Header
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 28,
+    gap: space.lg,
+    marginBottom: space.xxxl,
   },
-  greeting: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 6,
-  },
-  dateText: {
-    fontSize: 14,
-    color: '#64748b',
-  },
-  settingsButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#1e293b',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  avatarInitial: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#e2e8f0',
-  },
-
-  // Section
-  section: {
-    marginBottom: 28,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#e2e8f0',
-    marginBottom: 14,
-  },
-  collapsibleHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-
-  // Empty state
-  emptyCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 20,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  emptyText: {
-    fontSize: 14,
-    color: '#94a3b8',
-  },
-
-  // Task cards
-  taskCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  taskContent: {
+  headerText: {
     flex: 1,
-    marginRight: 12,
+    gap: space.xs,
   },
-  taskTitle: {
-    fontSize: 15,
-    color: '#f8fafc',
-    fontWeight: '500',
+  avatar: {
+    width: touch.min,
+    height: touch.min,
+    borderRadius: radii.round,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.glassFill,
+    borderWidth: 1,
+    borderColor: colors.glassBorder,
+    borderTopColor: colors.glassTopEdge,
   },
-  taskMeta: {
+  today: {
+    paddingBottom: space.sm,
+  },
+  todayHead: {
+    paddingHorizontal: space.xl,
+    paddingTop: space.xl,
+    paddingBottom: space.sm,
+  },
+  todayEmpty: {
+    paddingHorizontal: space.xl,
+    paddingBottom: space.lg,
+  },
+  row: {
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+    gap: space.md,
+  },
+  divider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
+  flex: {
+    flex: 1,
+  },
+  groupHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
+    gap: space.sm,
+    paddingHorizontal: space.xl,
+    paddingTop: space.lg,
+    paddingBottom: space.xs,
   },
-  taskDomain: {
-    fontSize: 12,
-    color: '#3b82f6',
-    fontWeight: '500',
+  groupDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radii.round,
+    backgroundColor: colors.accent,
   },
-  taskDue: {
-    fontSize: 12,
-    color: '#64748b',
+  rowInset: {
+    paddingTop: space.md,
   },
-  taskResourceLink: {
+  rowTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.md,
+  },
+  rowText: {
+    flex: 1,
+    gap: space.xs,
+  },
+  actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-    backgroundColor: '#1e3a5f',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    gap: space.sm,
+  },
+  actionMain: {
+    flex: 1,
+  },
+  video: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
     alignSelf: 'flex-start',
+    minHeight: 32,
   },
-  taskResourceText: {
-    fontSize: 12,
-    color: '#3b82f6',
-    fontWeight: '600',
-    maxWidth: 180,
+  videoText: {
+    flexShrink: 1,
   },
-  videoFeedbackRow: {
+  feedback: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginTop: 10,
+    gap: space.lg,
   },
-  videoFeedbackLabel: {
-    fontSize: 11,
-    color: '#64748b',
-    marginRight: 2,
-  },
-  videoVoteButton: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+  vote: {
+    width: 36,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  videoFeedbackThanks: {
-    fontSize: 11,
-    color: '#64748b',
-    fontStyle: 'italic',
-  },
-  taskCardBack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  taskBackButton: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  taskBackButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#3b82f6',
-  },
-  taskBackDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#334155',
-  },
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  // Streaks — evenly spread grid
-  streakGrid: {
+  tiles: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: space.md,
+    marginTop: space.xl,
   },
-  streakCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    alignItems: 'center',
+  tile: {
     flexGrow: 1,
-    flexBasis: '30%',
-    borderWidth: 1,
-    borderColor: '#334155',
+    flexBasis: '45%',
+    gap: space.sm,
   },
-  streakCount: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginTop: 6,
-  },
-  streakName: {
-    fontSize: 11,
-    color: '#94a3b8',
-    marginTop: 4,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-
-  // Nudge
-  nudgeCard: {
-    backgroundColor: '#1e1b4b',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 28,
-    borderWidth: 1,
-    borderColor: '#3730a3',
-  },
-  nudgeHeader: {
+  tileHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 8,
+    gap: space.sm,
   },
-  nudgeLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#a78bfa',
-  },
-  nudgeMessage: {
-    fontSize: 14,
-    color: '#e2e8f0',
-    lineHeight: 21,
-  },
-
-  // Stats grid
-  domainStatsGroup: {
-    marginBottom: 16,
-  },
-  domainGroupLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#3b82f6',
-    marginBottom: 8,
-  },
-  statsGrid: {
+  tileValue: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+    alignItems: 'baseline',
+    gap: space.sm,
   },
-  statCard: {
-    width: '47%',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#334155',
+  section: {
+    marginTop: space.xxl,
+    gap: space.sm,
+  },
+  nudgeHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  weekGroup: {
+    gap: space.sm,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+  },
+  weekHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    marginBottom: space.xs,
+  },
+  statLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
   },
   statLabel: {
-    fontSize: 12,
-    color: '#94a3b8',
-    marginBottom: 8,
+    flex: 1,
   },
-  statValue: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#f8fafc',
+  target: {
+    gap: space.sm,
+    paddingVertical: space.sm,
   },
-  statUnit: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#64748b',
-  },
-
-  // Progress bars
-  progressItem: {
-    marginBottom: 16,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  progressLabel: {
-    fontSize: 13,
-    color: '#cbd5e1',
-    fontWeight: '500',
-  },
-  progressValue: {
-    fontSize: 13,
-    color: '#64748b',
-  },
-  progressTrack: {
-    height: 8,
-    backgroundColor: '#334155',
-    borderRadius: 4,
+  track: {
+    height: 6,
+    borderRadius: radii.round,
+    backgroundColor: colors.glassFill,
     overflow: 'hidden',
   },
-  progressFill: {
+  fill: {
     height: '100%',
-    backgroundColor: '#3b82f6',
-    borderRadius: 4,
+    borderRadius: radii.round,
+    backgroundColor: colors.accent,
   },
-
 });

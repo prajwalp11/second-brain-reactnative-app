@@ -1,26 +1,36 @@
-import { useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { memo, useCallback, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Calendar, ChevronRight, Flag, Flame, Plus } from 'lucide-react-native';
 import { getDomains, getMilestonesForDomain, MilestoneResponse } from '@/services/domains';
 import { DomainResponse } from '@/types/domain';
 import { DOMAIN_TYPES } from '@/constants/domains';
+import { AppText, GlassButton, GlassPanel, StateView, TabScreen, TextTone } from '@/components/glass';
+import { DomainIcon } from '@/components/icons';
+import { PressScale, Rise } from '@/components/motion';
+import { colors, icon, radii, space } from '@/theme/tokens';
 
 interface DomainWithMilestone extends DomainResponse {
   nextMilestone: MilestoneResponse | null;
 }
 
+const getDomainLabel = (domain: DomainResponse): string =>
+  domain.customName || DOMAIN_TYPES.find((d) => d.type === domain.domainType)?.label || domain.domainType;
+
+const getStatusInfo = (domain: DomainResponse): { label: string; tone: TextTone } => {
+  if (domain.status === 'PAUSED') return { label: 'Paused', tone: 'warning' };
+  if (domain.currentStreak === 0) return { label: 'Needs a log', tone: 'secondary' };
+  if (domain.currentStreak >= 3) return { label: 'On track', tone: 'success' };
+  return { label: 'Active', tone: 'accent' };
+};
+
+const getScheduleSummary = (domain: DomainResponse): string => {
+  if (!domain.weeklySchedule) return '';
+  const days = domain.weeklySchedule.split(',').length;
+  return `${days}x a week`;
+};
+
 export default function DomainsScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const [domains, setDomains] = useState<DomainWithMilestone[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -64,240 +74,162 @@ export default function DomainsScreen() {
     loadDomains();
   }, []);
 
-  const getDomainIcon = (domainType: string): string => {
-    return DOMAIN_TYPES.find((d) => d.type === domainType)?.icon || '📋';
-  };
-
-  const getDomainLabel = (domain: DomainResponse): string => {
-    return domain.customName || DOMAIN_TYPES.find((d) => d.type === domain.domainType)?.label || domain.domainType;
-  };
-
-  const getStatusInfo = (domain: DomainResponse): { label: string; color: string } => {
-    if (domain.status === 'PAUSED') return { label: 'Paused', color: '#fbbf24' };
-    if (domain.currentStreak === 0) return { label: 'Needs log', color: '#f97316' };
-    if (domain.currentStreak >= 3) return { label: 'On track', color: '#10b981' };
-    return { label: 'Active', color: '#3b82f6' };
-  };
-
-  const getScheduleSummary = (domain: DomainResponse): string => {
-    if (!domain.weeklySchedule) return '';
-    const days = domain.weeklySchedule.split(',').length;
-    return `${days}x/week`;
-  };
+  const openDomain = useCallback(
+    (id: string) => router.push({ pathname: '/domain-detail', params: { domainId: id } }),
+    [router],
+  );
 
   if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
-      </View>
-    );
+    return <StateView loading />;
   }
 
   return (
-    <View style={styles.container}>
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />}
-      >
-        <Text style={styles.title}>My domains</Text>
+    <TabScreen refreshing={refreshing} onRefresh={onRefresh}>
+      <Rise>
+        <AppText variant="display" style={styles.title}>
+          Your areas
+        </AppText>
 
-        {domains.map((domain) => {
-          const status = getStatusInfo(domain);
-          const scheduleSummary = getScheduleSummary(domain);
+        {domains.length === 0 ? (
+          <AppText tone="secondary" style={styles.empty}>
+            Add the first thing you want to track and we will build the plan.
+          </AppText>
+        ) : (
+          <GlassPanel padded={false}>
+            {domains.map((domain, i) => (
+              <DomainRow key={domain.id} domain={domain} divider={i > 0} onOpen={openDomain} />
+            ))}
+          </GlassPanel>
+        )}
 
-          return (
-            <TouchableOpacity
-              key={domain.id}
-              style={styles.domainCard}
-              onPress={() => router.push({ pathname: '/domain-detail', params: { domainId: domain.id } })}
-              activeOpacity={0.7}
-            >
-              {/* Top row: icon + name + status */}
-              <View style={styles.cardTop}>
-                <View style={styles.cardTopLeft}>
-                  <Text style={styles.domainIcon}>{getDomainIcon(domain.domainType)}</Text>
-                  <Text style={styles.domainName} numberOfLines={2}>{getDomainLabel(domain)}</Text>
-                </View>
-                <View style={[styles.statusBadge, { backgroundColor: status.color + '20' }]}>
-                  <View style={[styles.statusDot, { backgroundColor: status.color }]} />
-                  <Text style={[styles.statusText, { color: status.color }]}>{status.label}</Text>
-                </View>
-              </View>
-
-              {/* Summary line */}
-              <Text style={styles.summaryText} numberOfLines={2}>
-                {domain.planDescription || 'No plan set'}
-              </Text>
-
-              {/* Schedule + streak row */}
-              <View style={styles.metaRow}>
-                {scheduleSummary ? (
-                  <View style={styles.metaTag}>
-                    <Ionicons name="calendar-outline" size={11} color="#64748b" />
-                    <Text style={styles.metaTagText}>{scheduleSummary}</Text>
-                  </View>
-                ) : null}
-                {domain.currentStreak > 0 ? (
-                  <View style={styles.metaTag}>
-                    <Ionicons name="flame" size={11} color="#f97316" />
-                    <Text style={[styles.metaTagText, { color: '#f97316' }]}>{domain.currentStreak}d streak</Text>
-                  </View>
-                ) : null}
-              </View>
-
-              {/* Next milestone */}
-              {domain.nextMilestone && (
-                <View style={styles.milestoneRow}>
-                  <Ionicons name="flag-outline" size={13} color="#a78bfa" />
-                  <Text style={styles.milestoneText}>
-                    Next: {domain.nextMilestone.label}
-                    {domain.nextMilestone.currentValue != null && domain.nextMilestone.targetValue
-                      ? ` (${Math.round((domain.nextMilestone.currentValue / domain.nextMilestone.targetValue) * 100)}%)`
-                      : ''}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        })}
-
-        {/* Add domain button */}
-        <TouchableOpacity
-          style={styles.addButton}
+        <GlassButton
+          label="Add an area"
+          variant="glass"
+          icon={<Plus size={icon.small} color={colors.text} strokeWidth={icon.stroke} />}
           onPress={() => router.push('/add-domain')}
-        >
-          <Ionicons name="add" size={20} color="#3b82f6" />
-          <Text style={styles.addButtonText}>Add new domain</Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </View>
+          style={styles.add}
+        />
+      </Rise>
+    </TabScreen>
   );
 }
 
+const DomainRow = memo(function DomainRow({
+  domain,
+  divider,
+  onOpen,
+}: {
+  domain: DomainWithMilestone;
+  divider: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const status = getStatusInfo(domain);
+  const scheduleSummary = getScheduleSummary(domain);
+  const m = domain.nextMilestone;
+  const pct = m && m.currentValue != null && m.targetValue ? Math.round((m.currentValue / m.targetValue) * 100) : null;
+
+  return (
+    <PressScale
+      onPress={() => onOpen(domain.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`${getDomainLabel(domain)}. ${status.label}`}
+      style={[styles.row, divider && styles.divider]}
+    >
+      <View style={styles.rowHead}>
+        <View style={styles.iconTile}>
+          <DomainIcon type={domain.domainType} size={icon.small + 2} color={colors.accent} />
+        </View>
+        <View style={styles.rowTitle}>
+          <AppText variant="rowMedium" numberOfLines={1}>
+            {getDomainLabel(domain)}
+          </AppText>
+          <AppText variant="caption" tone={status.tone}>
+            {status.label}
+          </AppText>
+        </View>
+        <ChevronRight size={icon.small} color={colors.textMuted} strokeWidth={icon.stroke} />
+      </View>
+
+      <AppText tone="secondary" numberOfLines={2}>
+        {domain.planDescription || 'No plan yet'}
+      </AppText>
+
+      <View style={styles.meta}>
+        {scheduleSummary ? (
+          <View style={styles.metaItem}>
+            <Calendar size={14} color={colors.textMuted} strokeWidth={icon.stroke} />
+            <AppText variant="caption" tone="muted">
+              {scheduleSummary}
+            </AppText>
+          </View>
+        ) : null}
+        {domain.currentStreak > 0 ? (
+          <View style={styles.metaItem}>
+            <Flame size={14} color={colors.accent} strokeWidth={icon.stroke} />
+            <AppText variant="caption" tone="muted">
+              {`${domain.currentStreak} day streak`}
+            </AppText>
+          </View>
+        ) : null}
+      </View>
+
+      {m ? (
+        <View style={styles.metaItem}>
+          <Flag size={14} color={colors.textMuted} strokeWidth={icon.stroke} />
+          <AppText variant="caption" tone="secondary" numberOfLines={1} style={styles.flex}>
+            {`Next: ${m.label}${pct != null ? `, ${pct}%` : ''}`}
+          </AppText>
+        </View>
+      ) : null}
+    </PressScale>
+  );
+});
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  content: {
-    paddingHorizontal: 20,
-    paddingBottom: 100,
-  },
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  flex: { flex: 1 },
   title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 20,
+    marginBottom: space.xxl,
   },
-
-  // Domain card
-  domainCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-    padding: 16,
-    marginBottom: 12,
+  empty: {
+    marginBottom: space.lg,
   },
-  cardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+  row: {
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+    gap: space.sm,
   },
-  cardTopLeft: {
+  divider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
+  rowHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    marginRight: 10,
+    gap: space.md,
   },
-  domainIcon: {
-    fontSize: 24,
-  },
-  domainName: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: '#f8fafc',
-    flexShrink: 1,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    gap: 5,
-    flexShrink: 0,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  summaryText: {
-    fontSize: 14,
-    color: '#94a3b8',
-    lineHeight: 20,
-    marginBottom: 8,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 4,
-  },
-  metaTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  metaTagText: {
-    fontSize: 12,
-    color: '#64748b',
-    fontWeight: '500',
-  },
-  milestoneRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#334155',
-  },
-  milestoneText: {
-    fontSize: 12,
-    color: '#a78bfa',
-    fontWeight: '500',
-  },
-
-  // Add button
-  addButton: {
-    flexDirection: 'row',
+  iconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.input - 6,
+    backgroundColor: colors.glassFill,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: '#334155',
-    borderStyle: 'dashed',
-    paddingVertical: 16,
-    gap: 8,
-    marginTop: 4,
   },
-  addButtonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#3b82f6',
+  rowTitle: {
+    flex: 1,
+    gap: 2,
+  },
+  meta: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.lg,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs + 2,
+  },
+  add: {
+    marginTop: space.xl,
   },
 });

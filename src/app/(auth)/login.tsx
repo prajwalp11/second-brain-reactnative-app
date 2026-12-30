@@ -1,26 +1,21 @@
-import { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-  Alert,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useState } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Lock, Mail } from 'lucide-react-native';
 import { loginUser, googleLogin } from '@/services/auth';
 import { useGoogleAuth } from '@/hooks/useGoogleAuth';
 import { useAuth } from '@/store/auth-context';
+import { AppText, FormScreen, GlassButton, GlassInput, TextDivider } from '@/components/glass';
+import { BrandMark, GoogleMark } from '@/components/icons';
+import { Rise } from '@/components/motion';
+import { colors, icon, space } from '@/theme/tokens';
+import { friendlyError } from '@/services/errors';
 
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const { idToken, error: googleError, ready, signInWithGoogle, reset } = useGoogleAuth();
@@ -34,8 +29,7 @@ export default function LoginScreen() {
         const response = await googleLogin(idToken);
         await signIn(response.accessToken, response.refreshToken);
       } catch (error: any) {
-        const message = error.response?.data?.message || 'Google sign-in failed.';
-        Alert.alert('Error', message);
+        Alert.alert('Could not sign in', friendlyError('login:google', error, 'Google sign-in failed. Try again.'));
       } finally {
         setGoogleLoading(false);
         reset();
@@ -52,7 +46,7 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!email || !password) {
-      Alert.alert('Error', 'Please fill in all fields');
+      Alert.alert('Missing details', 'Enter your email and password.');
       return;
     }
 
@@ -68,227 +62,109 @@ export default function LoginScreen() {
         router.replace({ pathname: '/(auth)/verify-email', params: { email } });
         return;
       }
-      const message = error.response?.data?.message || 'Login failed. Check your credentials.';
-      Alert.alert('Error', message);
+      Alert.alert(
+        'Could not sign in',
+        friendlyError(
+          'login',
+          error,
+          status === 401 || status === 400 || status === 404
+            ? 'Check your email and password, then try again.'
+            : 'Something went wrong. Try again in a moment.',
+        ),
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
+  const fieldIcon = { size: icon.small, color: colors.textSecondary, strokeWidth: icon.stroke };
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <View style={styles.content}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Second Brain</Text>
-          <Text style={styles.subtitle}>Welcome back</Text>
-        </View>
-
-        <View style={styles.form}>
-          <View style={styles.field}>
-            <Text style={styles.label}>Email</Text>
-            <TextInput
-              style={styles.input}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="john@example.com"
-              placeholderTextColor="#64748b"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoComplete="email"
-              textContentType="username"
-              autoCorrect={false}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Password</Text>
-            <View style={styles.passwordContainer}>
-              <TextInput
-                style={styles.passwordInput}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="••••••••"
-                placeholderTextColor="#64748b"
-                secureTextEntry={!showPassword}
-                autoComplete="password"
-                textContentType="password"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeButton}>
-                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#94a3b8" />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.button, isLoading && styles.buttonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
-          >
-            <Text style={styles.buttonText}>
-              {isLoading ? 'Signing in...' : 'Sign In'}
-            </Text>
-          </TouchableOpacity>
-
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.googleButton, (!ready || googleLoading) && styles.buttonDisabled]}
-            onPress={() => signInWithGoogle()}
-            disabled={!ready || googleLoading}
-          >
-            <Ionicons name="logo-google" size={18} color="#f8fafc" />
-            <Text style={styles.googleButtonText}>
-              {googleLoading ? 'Signing in...' : 'Continue with Google'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={() => router.push('/(auth)/forgot-password')}>
-            <Text style={styles.forgotText}>Forgot password?</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
-            <Text style={styles.linkText}>
-              Don't have an account? <Text style={styles.linkBold}>Sign up</Text>
-            </Text>
-          </TouchableOpacity>
-        </View>
+    <FormScreen centered>
+      <Rise>
+      <View style={styles.header}>
+        <BrandMark size={56} glow />
+        <AppText variant="display" style={styles.title}>
+          Second Brain
+        </AppText>
+        <AppText tone="secondary">Your goals, planned and tracked for you.</AppText>
       </View>
-    </KeyboardAvoidingView>
+
+      <View style={styles.form}>
+        <GlassInput
+          label="Email"
+          leading={<Mail {...fieldIcon} />}
+          value={email}
+          onChangeText={setEmail}
+          placeholder="you@example.com"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoComplete="email"
+          textContentType="username"
+          autoCorrect={false}
+        />
+        <GlassInput
+          label="Password"
+          leading={<Lock {...fieldIcon} />}
+          secure
+          value={password}
+          onChangeText={setPassword}
+          placeholder="Your password"
+          autoComplete="password"
+          textContentType="password"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <GlassButton
+          label="Forgot password?"
+          variant="text"
+          compact
+          onPress={() => router.push('/(auth)/forgot-password')}
+          style={styles.forgot}
+        />
+
+        <GlassButton label="Sign in" onPress={handleLogin} loading={isLoading} />
+
+        <TextDivider label="or" />
+
+        <GlassButton
+          label="Continue with Google"
+          variant="glass"
+          icon={<GoogleMark />}
+          onPress={() => signInWithGoogle()}
+          loading={googleLoading}
+          disabled={!ready}
+        />
+      </View>
+
+      <View style={styles.footer}>
+        <AppText tone="secondary">New here?</AppText>
+        <GlassButton label="Create an account" variant="text" compact onPress={() => router.push('/(auth)/register')} />
+      </View>
+      </Rise>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  content: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
   header: {
-    marginBottom: 32,
+    gap: space.sm,
+    marginBottom: space.huge,
   },
   title: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: '#f8fafc',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#94a3b8',
+    marginTop: space.xl,
   },
   form: {
-    gap: 16,
+    gap: space.lg,
   },
-  field: {},
-  label: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#cbd5e1',
-    marginBottom: 6,
+  forgot: {
+    alignSelf: 'flex-end',
+    marginTop: -space.sm,
   },
-  input: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  passwordContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  passwordInput: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#f8fafc',
-  },
-  eyeButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  button: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#ffffff',
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#334155',
-  },
-  dividerText: {
-    color: '#64748b',
-    fontSize: 13,
-  },
-  googleButton: {
+  footer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    paddingVertical: 15,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  googleButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#f8fafc',
-  },
-  linkText: {
-    textAlign: 'center',
-    color: '#94a3b8',
-    fontSize: 14,
-    marginTop: 16,
-  },
-  forgotText: {
-    textAlign: 'center',
-    color: '#3b82f6',
-    fontSize: 14,
-    marginTop: 12,
-    fontWeight: '500',
-  },
-  linkBold: {
-    color: '#3b82f6',
-    fontWeight: '600',
+    marginTop: space.xxl,
   },
 });
