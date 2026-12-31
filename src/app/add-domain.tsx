@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Sparkles, X } from 'lucide-react-native';
-import { createDomain } from '@/services/domains';
+import { createDomains } from '@/services/domains';
 import { DOMAIN_TYPES, SKILL_LEVELS, WEEKDAYS } from '@/constants/domains';
 import { DomainType, SkillLevel } from '@/types/domain';
 import { AppText, FormScreen, GlassButton, GlassChip, GlassInput, IconButton } from '@/components/glass';
@@ -43,15 +43,18 @@ export default function AddDomainModal() {
 
     setIsCreating(true);
     try {
-      await createDomain({
-        domainType: selectedType,
-        customName: isCustom ? customName.trim() : undefined,
-        context: context.trim() || undefined,
-        skillLevel,
-        weeklySchedule: scheduleDays.join(','),
-      });
-      Alert.alert('Your plan is ready', 'We set up metrics, milestones and tasks for you.', [
-        { text: 'Done', onPress: () => router.back() },
+      // Saved at once; the server builds the plan in the background and the Domains tab shows progress.
+      await createDomains([
+        {
+          domainType: selectedType,
+          customName: isCustom ? customName.trim() : undefined,
+          context: context.trim() || undefined,
+          skillLevel,
+          weeklySchedule: scheduleDays.join(','),
+        },
+      ]);
+      Alert.alert('Setting it up', 'Your plan takes a minute or two. It will appear in your areas when it is ready.', [
+        { text: 'OK', onPress: () => router.back() },
       ]);
     } catch (error: any) {
       Alert.alert(
@@ -169,7 +172,7 @@ export default function AddDomainModal() {
             )}
 
             <GlassButton
-              label={isCreating ? 'Building your plan' : 'Add this area'}
+              label="Add this area"
               onPress={handleCreate}
               loading={isCreating}
               disabled={!canCreate}

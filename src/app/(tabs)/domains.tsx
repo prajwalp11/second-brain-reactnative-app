@@ -1,9 +1,11 @@
 import { memo, useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Calendar, ChevronRight, Flag, Flame, Plus } from 'lucide-react-native';
-import { getDomains, getMilestonesForDomain, MilestoneResponse } from '@/services/domains';
-import { DomainResponse } from '@/types/domain';
+import { Calendar, ChevronRight, CircleAlert, Flag, Flame, Plus } from 'lucide-react-native';
+import { archiveDomain, getDomains, getMilestonesForDomain, MilestoneResponse, retryDomainBuild } from '@/services/domains';
+import { friendlyError } from '@/services/errors';
+import { usePollWhile } from '@/hooks/usePollWhile';
+import { BUILDING, DomainResponse, isBuilt } from '@/types/domain';
 import { DOMAIN_TYPES } from '@/constants/domains';
 import { AppText, GlassButton, GlassPanel, StateView, TabScreen, TextTone } from '@/components/glass';
 import { DomainIcon } from '@/components/icons';
@@ -41,9 +43,10 @@ export default function DomainsScreen() {
       const data = await getDomains();
       const activeDomains = data.filter((d) => d.status !== 'ARCHIVED');
 
-      // Fetch next milestone for each domain
+      // Fetch next milestone for each domain (areas still being set up have none yet)
       const domainsWithMilestones: DomainWithMilestone[] = await Promise.all(
         activeDomains.map(async (domain) => {
+          if (!isBuilt(domain)) return { ...domain, nextMilestone: null };
           try {
             const milestones = await getMilestonesForDomain(domain.id);
             const next = milestones.find((m) => m.status === 'IN_PROGRESS' || m.status === 'UPCOMING') || null;
@@ -63,11 +66,37 @@ export default function DomainsScreen() {
     }
   };
 
+  // UI only: whether this tab is on screen, so background-build polling runs only while visible.
+  const [focused, setFocused] = useState(false);
+
   useFocusEffect(
     useCallback(() => {
+      setFocused(true);
       loadDomains();
+      return () => setFocused(false);
     }, []),
   );
+
+  // Refresh while an area is being set up, so it turns into a normal row when ready.
+  usePollWhile(focused && domains.some((d) => d.status === BUILDING), loadDomains, 5000);
+
+  const retryBuild = useCallback(async (id: string) => {
+    try {
+      await retryDomainBuild(id);
+      await loadDomains();
+    } catch (error) {
+      Alert.alert('Could not retry', friendlyError('domains:retry', error, 'Try again in a moment.'));
+    }
+  }, []);
+
+  const removeUnbuilt = useCallback(async (id: string) => {
+    try {
+      await archiveDomain(id);
+      await loadDomains();
+    } catch (error) {
+      Alert.alert('Could not remove', friendlyError('domains:remove', error, 'Try again in a moment.'));
+    }
+  }, []);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -97,7 +126,17 @@ export default function DomainsScreen() {
         ) : (
           <GlassPanel padded={false}>
             {domains.map((domain, i) => (
-              <DomainRow key={domain.id} domain={domain} divider={i > 0} onOpen={openDomain} />
+              isBuilt(domain) ? (
+                <DomainRow key={domain.id} domain={domain} divider={i > 0} onOpen={openDomain} />
+              ) : (
+                <UnbuiltDomainRow
+                  key={domain.id}
+                  domain={domain}
+                  divider={i > 0}
+                  onRetry={retryBuild}
+                  onRemove={removeUnbuilt}
+                />
+              )
             ))}
           </GlassPanel>
         )}
@@ -113,6 +152,64 @@ export default function DomainsScreen() {
     </TabScreen>
   );
 }
+
+/** An area whose plan is still being made in the background, or failed to be made. Not openable yet. */
+const UnbuiltDomainRow = memo(function UnbuiltDomainRow({
+  domain,
+  divider,
+  onRetry,
+  onRemove,
+}: {
+  domain: DomainResponse;
+  divider: boolean;
+  onRetry: (id: string) => Promise<void>;
+  onRemove: (id: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const building = domain.status === BUILDING;
+  const run = (action: (id: string) => Promise<void>) => async () => {
+    setBusy(true);
+    await action(domain.id);
+    setBusy(false);
+  };
+
+  return (
+    <View
+      style={[styles.row, divider && styles.divider]}
+      accessibilityLabel={`${getDomainLabel(domain)}. ${building ? 'Setting up' : 'Could not set up'}`}
+    >
+      <View style={styles.rowHead}>
+        <View style={styles.iconTile}>
+          <DomainIcon type={domain.domainType} size={icon.small + 2} color={colors.textMuted} />
+        </View>
+        <View style={styles.rowTitle}>
+          <AppText variant="rowMedium" numberOfLines={1}>
+            {getDomainLabel(domain)}
+          </AppText>
+          <AppText variant="caption" tone={building ? 'muted' : 'danger'}>
+            {building ? 'Setting up' : 'Could not set up'}
+          </AppText>
+        </View>
+        {building ? (
+          <ActivityIndicator size="small" color={colors.accent} />
+        ) : (
+          <CircleAlert size={icon.small} color={colors.danger} strokeWidth={icon.stroke} />
+        )}
+      </View>
+
+      <AppText tone="secondary">
+        {building ? 'Your plan is being made. This takes a minute or two.' : 'Something went wrong while making the plan.'}
+      </AppText>
+
+      {!building ? (
+        <View style={styles.unbuiltActions}>
+          <GlassButton label="Retry" compact onPress={run(onRetry)} disabled={busy} />
+          <GlassButton label="Remove" variant="text" compact onPress={run(onRemove)} disabled={busy} />
+        </View>
+      ) : null}
+    </View>
+  );
+});
 
 const DomainRow = memo(function DomainRow({
   domain,
@@ -228,6 +325,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.xs + 2,
+  },
+  unbuiltActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
   },
   add: {
     marginTop: space.xl,

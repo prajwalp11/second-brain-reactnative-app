@@ -1,4 +1,4 @@
-import api, { AI_TIMEOUT } from './api';
+import api from './api';
 import { CreateDomainRequest, DomainResponse } from '@/types/domain';
 import { CurriculumStepResponse } from '@/types/dashboard';
 import { ENDPOINTS } from '@/constants/endpoints';
@@ -27,9 +27,15 @@ export async function getCurriculum(domainId: string): Promise<CurriculumStepRes
   return response.data;
 }
 
-export async function createDomain(data: CreateDomainRequest): Promise<DomainResponse> {
-  const response = await api.post<DomainResponse>(ENDPOINTS.DOMAINS.CREATE, data, AI_TIMEOUT);
+/** Saves the areas at once; the server builds their plans in the background (poll getDomains). */
+export async function createDomains(data: CreateDomainRequest[]): Promise<DomainResponse[]> {
+  const response = await api.post<DomainResponse[]>(ENDPOINTS.DOMAINS.CREATE_BATCH, { domains: data });
   return response.data;
+}
+
+/** Retry an area whose background build failed. */
+export async function retryDomainBuild(domainId: string): Promise<void> {
+  await api.post(ENDPOINTS.DOMAINS.RETRY_BUILD(domainId));
 }
 
 export async function getPRsForDomain(domainId: string): Promise<PersonalRecordResponse[]> {

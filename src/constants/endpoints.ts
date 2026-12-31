@@ -17,6 +17,8 @@ export const ENDPOINTS = {
   DOMAINS: {
     LIST: '/domains',
     CREATE: '/domains',
+    CREATE_BATCH: '/domains/batch',
+    RETRY_BUILD: (domainId: string) => `/domains/${domainId}/build`,
     DETAIL: (domainId: string) => `/domains/${domainId}`,
     CHART_DATA: (domainId: string) => `/domains/${domainId}/chart-data`,
     CURRICULUM: (domainId: string) => `/domains/${domainId}/curriculum`,

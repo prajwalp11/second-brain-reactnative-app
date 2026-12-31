@@ -25,7 +25,8 @@ export default function SetupReviewScreen() {
   const loadDomains = async () => {
     try {
       const result = await getDomains();
-      setDomains(result);
+      // Hide areas removed during setup (e.g. one skipped after a failed build).
+      setDomains(result.filter((d) => d.status !== 'ARCHIVED'));
     } catch (error) {
       router.replace('/(tabs)');
     } finally {

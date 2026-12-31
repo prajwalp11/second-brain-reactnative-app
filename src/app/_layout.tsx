@@ -5,6 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useFonts, Sora_400Regular, Sora_500Medium, Sora_600SemiBold } from '@expo-google-fonts/sora';
 import { AuthProvider, useAuth } from '@/store/auth-context';
 import { getDomains } from '@/services/domains';
+import { isBuilt } from '@/types/domain';
+import { isSetupInProgress } from '@/services/setupProgress';
 import { addNotificationTapListener } from '@/services/push';
 import { AuroraBackground, Screen } from '@/components/glass';
 import { colors } from '@/theme/tokens';
@@ -42,7 +44,8 @@ function RootLayoutNav() {
     if (isLoading) return;
 
     const inAuthGroup = segments[0] === '(auth)';
-    const onSetupScreen = segments[1] === 'setup' || segments[1] === 'setup-review';
+    const onSetupScreen =
+      segments[1] === 'setup' || segments[1] === 'setup-review' || segments[1] === 'setup-building';
     // Screens a logged-OUT user is allowed to be on.
     const onPublicAuthScreen =
       segments[1] === 'login' || segments[1] === 'register' ||
@@ -56,10 +59,16 @@ function RootLayoutNav() {
       }
     } else if (token && inAuthGroup && !onSetupScreen) {
       setCheckingDomains(true);
-      getDomains()
-        .then((domains) => {
-          if (domains.length === 0) {
+      Promise.all([getDomains(), isSetupInProgress()])
+        .then(([domains, setupInProgress]) => {
+          if (setupInProgress) {
+            // Setup was submitted and may still be building (app left or closed mid-setup).
+            router.replace('/(auth)/setup-building');
+          } else if (domains.length === 0) {
             router.replace('/(auth)/setup');
+          } else if (!domains.some(isBuilt)) {
+            // First-time setup still building in the background (app was left or closed mid-setup).
+            router.replace('/(auth)/setup-building');
           } else {
             router.replace('/(tabs)');
           }

@@ -25,4 +25,12 @@
     currentStreak: number;
     longestStreak: number;
     lastLogDate: string | null;
+    /** Present on servers with background builds; used to keep areas in creation order. */
+    createdAt?: string | null;
   }
+
+  /** Server states while an area's plan is generated in the background. */
+  export const BUILDING = 'BUILDING';
+  export const BUILD_FAILED = 'BUILD_FAILED';
+  /** False while the plan is still being made or making it failed. */
+  export const isBuilt = (d: { status: string }) => d.status !== BUILDING && d.status !== BUILD_FAILED;

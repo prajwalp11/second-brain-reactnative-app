@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { getGoogleSignin } from '@/services/googleSignin';
 import { setOnTokenExpired } from '@/services/api';
 import { registerForPush, unregisterForPush, configureForegroundHandler } from '@/services/push';
+import { clearSetupProgress } from '@/services/setupProgress';
 import { reportTimezone } from '@/services/user';
 
 interface AuthContextType {
@@ -53,6 +54,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [token]);
 
   const signOut = async () => {
+    // A setup left mid-way belongs to this account, not the next one to sign in on this phone.
+    await clearSetupProgress();
     // Unregister this device for push first (needs the auth token to call the API).
     await unregisterForPush();
     // Clear the cached Google account too, so the next "Continue with Google" shows the account
